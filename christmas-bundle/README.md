@@ -2,8 +2,6 @@
 
 A zero-dependency Python 3.10+ bundle of six 60 FPS ANSI character-art, Matrix-inspired living trail, and shaded-block (`░ ▒ ▓ █`) Christmas terminal animations rendered over a **native transparent terminal background** (`bg=None`).
 
-> Looking for the `1x2` half-block (`▀`) pixel-shader edition? See the companion package [`christmas-bundle-realistic`](../christmas-bundle-realistic/README.md) (`xmas-anim-realistic`).
-
 ## Animations
 
 | Slug | Title | Modality | Palettes |
@@ -35,8 +33,6 @@ Once published to the AUR, install with `yay`:
 
 ```bash
 yay -S christmas-bundle
-# Optional companion realistic half-block edition:
-yay -S christmas-bundle-realistic
 ```
 
 Or build locally from the included `PKGBUILD`:
@@ -72,13 +68,6 @@ xmas-anim --random --duration 20
 - `s`: Start shuffle mode
 - `r`: Launch a random animation
 - `q` / `Esc`: Quit
-
-## Companion Editions
-
-| Package | Command | Rendering Style |
-| :--- | :--- | :--- |
-| `christmas-bundle` | `xmas-anim` / `christmas-bundle` | ANSI character art, Matrix trails, `░▒▓█` blocks, native transparent `bg=None` |
-| `christmas-bundle-realistic` | `xmas-anim-realistic` / `christmas-bundle-realistic` | `1x2` half-block (`▀`) pixel-shader raymarched/caustic lighting |
 
 ## Engine Architecture
 

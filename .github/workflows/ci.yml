@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12", "3.13"]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Verify bytecode, PKGBUILDs, PTY hygiene, and ANSI cell rules
+        run: python scripts/verify_bundles.py
+
+      - name: Install packages and smoke-test CLI entry points
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install ./christmas-bundle ./engineering-bundle
+          xmas-anim --list
+          eng-anim --list
