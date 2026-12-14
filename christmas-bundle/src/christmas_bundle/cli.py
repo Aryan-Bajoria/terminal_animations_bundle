@@ -145,7 +145,7 @@ def _run_tui_picker(entries: Sequence[AnimationEntry], fps: int) -> int:
             cols, rows = surf.cols, surf.rows
 
             box_w = min(cols - 4, 78)
-            box_h = min(rows - 2, 18)
+            box_h = min(rows - 2, len(entries) + 6)
             x0 = max(1, (cols - box_w) // 2)
             y0 = max(1, (rows - box_h) // 2)
             x1 = x0 + box_w - 1
@@ -172,29 +172,23 @@ def _run_tui_picker(entries: Sequence[AnimationEntry], fps: int) -> int:
             pulse = 0.5 + 0.5 * math.sin(t * 2.6)
             star_c = lerp_rgb(_GOLD, (255, 250, 214), pulse)
             spark = SPARKLE_GLYPHS[4 + (int(t * 3.0) & 1)]
-            title = "CHRISTMAS TERMINAL ANIMATIONS · ANSI"
+            title = "CHRISTMAS TERMINAL ANIMATIONS"
             if len(title) > box_w - 8:
-                title = "CHRISTMAS ANIMATIONS · ANSI"
+                title = "CHRISTMAS ANIMATIONS"
             tx = x0 + max(2, (box_w - len(title)) // 2)
             if tx >= x0 + 3:
                 surf.set_glyph(tx - 2, y0 + 1, spark, fg=star_c, attrs=1)
                 surf.set_glyph(tx + len(title) + 1, y0 + 1, spark, fg=star_c, attrs=1)
             surf.draw_text(tx, y0 + 1, title, fg=_GOLD, bg=None, attrs=1)
 
-            subtitle = "60 FPS Differential ANSI · Native Transparent BG · Zero Dependencies"
-            if len(subtitle) > box_w - 4:
-                subtitle = "60 FPS Differential ANSI · Transparent BG"
-            if len(subtitle) <= box_w - 4:
-                surf.draw_text(x0 + (box_w - len(subtitle)) // 2, y0 + 2, subtitle, fg=_MUTED, bg=None, attrs=2)
-
             if box_w >= 6:
-                surf.draw_text(x0 + 2, y0 + 3, "─" * (box_w - 4), fg=_BORDER, bg=None, attrs=2)
+                surf.draw_text(x0 + 2, y0 + 2, "─" * (box_w - 4), fg=_BORDER, bg=None, attrs=2)
 
             # Animation list
-            list_top = y0 + 4
+            list_top = y0 + 3
             for idx, entry in enumerate(entries):
                 ry = list_top + idx
-                if ry >= y1 - 3:
+                if ry >= y1 - 2:
                     break
                 is_sel = idx == selected
                 if is_sel:
@@ -216,17 +210,9 @@ def _run_tui_picker(entries: Sequence[AnimationEntry], fps: int) -> int:
                         surf.draw_text(leader_start, ry, dots, fg=_BORDER, bg=None, attrs=2)
                     surf.draw_text(pal_x, ry, pal_str, fg=_CYAN if is_sel else _MUTED, bg=None, attrs=1 if is_sel else 2)
 
-            # Highlighted entry details
-            info_y = list_top + len(entries) + 1
-            if info_y < y1 - 2:
-                surf.draw_text(x0 + 2, info_y - 1, "─" * (box_w - 4), fg=_BORDER, bg=None, attrs=2)
-                cur = entries[selected]
-                mod_line = f"Slug: {cur.slug}   Style: {cur.modality}"
-                surf.draw_text(x0 + 3, info_y, mod_line[: box_w - 6], fg=_PINE, bg=None, attrs=0)
-                desc_lines = textwrap.wrap(cur.description, width=max(20, box_w - 6))
-                for di, dline in enumerate(desc_lines[:2]):
-                    if info_y + 1 + di < y1 - 1:
-                        surf.draw_text(x0 + 3, info_y + 1 + di, dline, fg=_CREAM, bg=None, attrs=2)
+            # Bottom divider above footer
+            if box_w >= 6 and y1 - 2 > list_top:
+                surf.draw_text(x0 + 2, y1 - 2, "─" * (box_w - 4), fg=_BORDER, bg=None, attrs=2)
 
             # Controls footer
             footer = "↑/↓ j/k 1-6: Select │ ←/→ p: Palette │ Enter: Play │ s: Shuffle │ r: Random │ q: Quit"
