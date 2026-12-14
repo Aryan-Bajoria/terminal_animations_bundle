@@ -65,7 +65,7 @@ cd engineering-bundle && makepkg -si
 | Slug | Title | Modality | Palettes |
 | :--- | :--- | :--- | :--- |
 | `gears` | Interlocking Mechanical Gear Train | ANSI Character Art + Shaded Blocks | `blueprint`, `brass`, `titanium` |
-| `circuit` | Live PCB Signal & Logic Bus | ANSI Character Art + Shaded Blocks | `solder`, `amber`, `cyber` |
+| `circuit` | Live CPU Datapath & Logic Bus | ANSI Character Art + Shaded Blocks | `solder`, `amber`, `cyber` |
 | `airflow` | Aerodynamic Wind-Tunnel Streamlines | ANSI Character Art + Shaded Blocks | `tunnel`, `schlieren`, `thermal` |
 | `scope` | Phosphor Lissajous & Harmonic Oscilloscope | ANSI Braille + Character Art | `phosphor`, `amber`, `ice` |
 | `truss` | Structural Bridge Truss & Load-Path Stress | ANSI Character Art + Shaded Blocks | `fea`, `blueprint`, `monolith` |
