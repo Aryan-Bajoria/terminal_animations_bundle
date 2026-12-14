@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "engineering-bundle"
+version = "0.1.0"
+description = "Five 60 FPS ANSI character-art engineering terminal animations over a transparent native background"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = []
+keywords = ["terminal", "animation", "engineering", "ansi", "tui", "ascii"]
+classifiers = [
+    "Environment :: Console",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Artistic Software",
+]
+
+[project.scripts]
+eng-anim = "engineering_bundle.cli:main"
+engineering-bundle = "engineering_bundle.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

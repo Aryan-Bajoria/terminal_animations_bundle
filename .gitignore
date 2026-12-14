@@ -1,0 +1,22 @@
+# Python caches & build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+
+# Arch makepkg artifacts (keep bundle src/ directories!)
+*.pkg.tar.*
+*.tar.gz
+/pkg/
+
+# OS files
+.DS_Store
+
+# Local workspace-only paths
+/.agents/
+/christmas-bundle-realistic/
+/ANIMATION_SUGGESTIONS.md
