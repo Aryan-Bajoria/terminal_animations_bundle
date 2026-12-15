@@ -1,10 +1,12 @@
-"""Full-screen Live PCB & Open Internal CPU Core Datapath animation.
+"""Full-screen Live PCB & Ultra-Detailed Open Internal CPU Core animation.
 
-Keeps the four corner PCB peripherals (CLK, I/O, ALU, MEM) and their 45-degree
-chamfered copper buses, vias, top clock rail, and bottom concentric DMA bus,
-while scaling up the center into a full, shell-less internal CPU core
-(PC, DECODE, REG FILE, V-notched EXEC bit-slice unit, and WB feedback) with
-real binary bit shapes (`1`/`█`/`▓` HIGH and `0`/`○`/`·` LOW) flowing through.
+Combines a full-screen motherboard PCB (corner CLK, I/O, ALU, MEM chips,
+SMT decoupling passives, fiducials, silkscreen bus labels, 45-degree chamfered
+copper traces, solder vias, differential clock rail, and concentric DMA bus)
+with a scaled-up, shell-less open internal CPU core (PC/Prefetch queue,
+Decode/Control micro-op matrix, Pipeline/Forwarding unit, Register File with
+bit LEDs, V-notched Exec unit with live full-adder carry-ripple arrows & flags,
+and concentric Writeback loop) carrying real binary `1`/`0` bit shapes.
 """
 
 from __future__ import annotations
@@ -17,15 +19,14 @@ from ...engine import (
     DiffSurface,
     build_oklab_lut,
     clamp,
-    hash2d,
     run_standalone,
 )
 
 SLUG = "circuit"
 TITLE = "Live CPU Datapath & Logic Bus"
 DESCRIPTION = (
-    "Full-screen PCB (CLK, I/O, ALU, MEM) wired into a scaled-up open internal CPU core "
-    "(PC, Decode, Reg File, V-notched Exec) with real binary bit shapes flowing across buses."
+    "Full-screen PCB (CLK, I/O, ALU, MEM, SMT passives, chamfered buses) wired into an "
+    "ultra-detailed open CPU core (Prefetch, Decode, Reg File, V-notched carry-ripple ALU)."
 )
 MODALITY = "ANSI Character Art + Shaded Blocks"
 PALETTES = ("solder", "amber", "cyber")
@@ -110,6 +111,7 @@ class _StepState:
     val_b: int
     result: int
     carry: int
+    carry_bits: tuple[int, int, int, int]  # carry-out per bit slice (b3..b0)
     zero: int
     neg: int
     ovf: int
@@ -130,7 +132,14 @@ def _build_trace_program() -> tuple[_StepState, ...]:
         b = regs[rs2] & 0xF
         carry = 0
         ovf = 0
+        c_out = [0, 0, 0, 0]  # [b3, b2, b1, b0]
         if op == "ADD":
+            c = 0
+            for bit in range(4):
+                ab = (a >> bit) & 1
+                bb = (b >> bit) & 1
+                c = 1 if (ab + bb + c) >= 2 else 0
+                c_out[3 - bit] = c
             raw = a + b
             res = raw & 0xF
             carry = 1 if raw > 0xF else 0
@@ -140,6 +149,8 @@ def _build_trace_program() -> tuple[_StepState, ...]:
             res = raw & 0xF
             carry = 1 if a >= b else 0
             ovf = 1 if (((a ^ b) & (a ^ res)) & 0x8) else 0
+            for bit in range(4):
+                c_out[3 - bit] = 1 if ((a >> bit) & 1) < ((b >> bit) & 1) else 0
         elif op == "XOR":
             res = (a ^ b) & 0xF
         elif op == "AND":
@@ -149,9 +160,11 @@ def _build_trace_program() -> tuple[_StepState, ...]:
         elif op == "SHL":
             carry = (a >> 3) & 1
             res = ((a << 1) | (b & 1)) & 0xF
+            c_out = [carry, (a >> 2) & 1, (a >> 1) & 1, a & 1]
         else:
             carry = (a >> 3) & 1
             res = (((a << 1) | carry) & 0xF)
+            c_out = [carry, (a >> 2) & 1, (a >> 1) & 1, a & 1]
 
         if res == 0 and op not in ("SUB", "AND"):
             res = ((a ^ 0b0101) + 1) & 0xF
@@ -178,6 +191,7 @@ def _build_trace_program() -> tuple[_StepState, ...]:
                 val_b=b,
                 result=res,
                 carry=carry,
+                carry_bits=(c_out[0], c_out[1], c_out[2], c_out[3]),
                 zero=zero,
                 neg=neg,
                 ovf=ovf,
@@ -213,8 +227,8 @@ class _BitTrace:
     dst: str
     src_pin: tuple[int, int] | None
     dst_pin: tuple[int, int] | None
-    stage: str  # "clk" | "pc_dec" | "ctrl" | "op_a" | "op_b" | "alu_ext" | "mem_ext" | "io_ext" | "dma" | "wb" | "alu_mem"
-    bit_idx: int  # 0..3
+    stage: str
+    bit_idx: int
     speed: float
     period: float
     phase: float
@@ -428,12 +442,37 @@ def _add_exec_wedge(
         cells.append((ax + 1, mid_y, ">", "alu_frame", 1))
         cells.append((ax, notch_bot, "╱", "alu_frame", 1))
 
+    # Subtle ALU silicon label on top bevel
+    alu_tag = " EXEC·ALU "
+    tx = ax + 3
+    for i, ch in enumerate(alu_tag):
+        if tx + i < flat_top_end:
+            cells.append((tx + i, ay, ch, "core_label", 1))
+
     for cy in (ay + 1, y1 - 1):
         for cx in range(ax + 2, flat_top_end):
             if (cx + cy) % 2 == 0:
                 cells.append((cx, cy, "░", "alu_dim", 2))
 
     return mid_y
+
+
+def _add_silkscreen_text(
+    cells: list[tuple[int, int, str, str, int]],
+    occupied: set[tuple[int, int]],
+    x: int,
+    y: int,
+    text: str,
+    cols: int,
+    rows: int,
+    role: str = "board_dim",
+) -> None:
+    if not (1 <= y < rows - 1):
+        return
+    for i, ch in enumerate(text):
+        px = x + i
+        if 2 <= px < cols - 2 and (px, y) not in occupied:
+            cells.append((px, y, ch, role, 2))
 
 
 def _build_layout(cols: int, rows: int) -> _FullLayout:
@@ -493,19 +532,20 @@ def _build_layout(cols: int, rows: int) -> _FullLayout:
             return center - (n_lanes - 1) + lane * 2
         return center + (n_lanes - 1) - lane * 2
 
+    silkscreen_labels: list[tuple[int, int, str]] = []
+    passives: list[tuple[int, int, str]] = []
+
     if cols >= 96 and rows >= 30:
         mode = "wide"
-        # Full-screen outer corner peripherals
         lx = 2
-        pw = 15
+        pw = 16 if cols >= 108 else 15
         rx = cols - 2 - pw
 
-        clk = _Box("CLK", lx, 4, pw, 8, "periph")
-        io_b = _Box("I/O", lx, rows - 12, pw, 8, "periph")
-        alu_ext = _Box("ALU", rx, 4, pw, 8, "periph")
+        clk = _Box("CLK", lx, 4, pw, 9, "periph")
+        io_b = _Box("I/O", lx, rows - 13, pw, 9, "periph")
+        alu_ext = _Box("ALU", rx, 4, pw, 9, "periph")
         mem_ext = _Box("MEM", rx, rows - 13, pw, 9, "periph")
 
-        # Huge open internal CPU core spanning the full center (no outer shell!)
         center_l = lx + pw + 6
         center_r = rx - 6
         core_w = center_r - center_l + 1
@@ -513,9 +553,9 @@ def _build_layout(cols: int, rows: int) -> _FullLayout:
         cy0 = max(5, (rows - 23) // 2)
 
         pc_b = _Box("PC / FETCH", cx0, cy0, 17, 6, "core")
-        dec_b = _Box("DECODE / CTRL", cx0 + 22, cy0, 21, 6, "core")
+        dec_b = _Box("DECODE / CTRL", cx0 + 21, cy0, 22, 6, "core")
         pipe_b = _Box("PIPELINE", cx0 + 47, cy0, 13, 6, "core")
-        reg_b = _Box("REG FILE", cx0, cy0 + 8, 20, 13, "core")
+        reg_b = _Box("REG FILE", cx0, cy0 + 8, 21, 13, "core")
         alu_x, alu_y, alu_w, alu_h = cx0 + 30, cy0 + 8, 22, 13
 
         boxes = {
@@ -530,29 +570,25 @@ def _build_layout(cols: int, rows: int) -> _FullLayout:
         }
 
         # --- Outer PCB Peripheral Buses ---
-        # 1. CLK -> ALU top clock rail (y=2), pinned cleanly beside the centered labels
         clk_tx = clk.x + 2
         alu_tx = alu_ext.x + alu_ext.w - 3
         sp = add_pin(clk_tx, clk.y, "up")
         dp = add_pin(alu_tx, alu_ext.y, "up")
         pts = _route_ortho([(clk_tx, clk.y - 1), (clk_tx, 2), (alu_tx, 2), (alu_tx, alu_ext.y - 1)])
-        add_trace(pts, (0.32, 0.68), "CLK", "ALU", sp, dp, "clk", 0, 38.0, 1.0, 0.15, 8.0)
+        add_trace(pts, (0.28, 0.50, 0.72), "CLK", "ALU", sp, dp, "clk", 0, 38.0, 1.0, 0.15, 8.0)
 
-        # 2. CLK -> I/O left vertical clock drop (pinned on left side so I/O label stays crisp)
         clk_drop_x = clk.x + 2
         sp = add_pin(clk_drop_x, clk.y + clk.h - 1, "down")
         dp = add_pin(clk_drop_x, io_b.y, "up")
         pts = _route_ortho([(clk_drop_x, clk.y + clk.h), (clk_drop_x, io_b.y - 1)])
         add_trace(pts, (0.5,), "CLK", "I/O", sp, dp, "clk", 1, 24.0, 1.0, 0.45, 5.5, "│")
 
-        # 3. ALU <-> MEM right vertical coprocessor writeback bus (2 lanes flanking MEM label)
         for lane, vx in enumerate((alu_ext.x + 2, alu_ext.x + alu_ext.w - 3)):
             sp = add_pin(vx, alu_ext.y + alu_ext.h - 1, "down")
             dp = add_pin(vx, mem_ext.y, "up")
             pts = _route_ortho([(vx, alu_ext.y + alu_ext.h), (vx, mem_ext.y - 1)])
             add_trace(pts, (0.5,), "ALU", "MEM", sp, dp, "alu_mem", 3 - lane * 2, 22.0, 1.4, 0.30 + lane * 0.5, 5.0, "│")
 
-        # 4. I/O <-> MEM bottom concentric DMA bus (2 lanes, zero crossings)
         base_by = max(io_b.y + io_b.h, mem_ext.y + mem_ext.h)
         for lane in range(2):
             by = base_by + lane
@@ -572,7 +608,6 @@ def _build_layout(cols: int, rows: int) -> _FullLayout:
                 add_trace(pts, (0.50,), "MEM", "I/O", sp, dp, "dma", 1, 36.0, 1.8, 0.95, 8.0)
 
         # --- Peripheral <-> Open CPU Core Chamfered Buses ---
-        # 5. CLK -> Core PC (2-lane chamfered clock feed)
         for lane in range(2):
             sy = clk.y + 3 + lane
             dy = pc_b.y + 2 + lane
@@ -582,7 +617,6 @@ def _build_layout(cols: int, rows: int) -> _FullLayout:
             pts = _route_chamfer_h(sp[0] + 1, sy, dp[0] - 1, dy, dlx)
             add_trace(pts, (0.5,) if lane == 0 else (), "CLK", "PC", sp, dp, "clk", lane, 26.0, 1.0, 0.10 + lane * 0.35, 5.0)
 
-        # 6. I/O <-> Core REG FILE (3-lane chamfered I/O data bus)
         for lane in range(3):
             iy = io_b.y + 2 + lane
             ry = reg_b.y + reg_b.h - 4 + lane
@@ -598,7 +632,6 @@ def _build_layout(cols: int, rows: int) -> _FullLayout:
                 pts = _route_chamfer_h(sp[0] - 1, ry, dp[0] + 1, iy, dlx)
                 add_trace(pts, (), "REG", "I/O", sp, dp, "io_ext", 2, 26.0, 1.6, 0.80, 5.0)
 
-        # 7. Core EXEC/PIPE <-> External ALU (upper-right 3-lane execute bus)
         for lane in range(3):
             sy = alu_y + 3 + lane
             ay = alu_ext.y + 3 + lane
@@ -614,7 +647,6 @@ def _build_layout(cols: int, rows: int) -> _FullLayout:
                 pts = _route_chamfer_h(sp[0] - 1, ay, alu_x + alu_w, sy, dlx)
                 add_trace(pts, (), "ALU", "EXEC", sp, dp, "alu_ext", 2, 26.0, 1.6, 0.55, 5.5)
 
-        # 8. Core EXEC <-> External MEM (lower-right 3-lane address/data bus)
         for lane in range(3):
             sy = alu_y + alu_h - 6 + lane
             my = mem_ext.y + 2 + lane
@@ -630,8 +662,7 @@ def _build_layout(cols: int, rows: int) -> _FullLayout:
                 pts = _route_chamfer_h(sp[0] - 1, my, alu_x + alu_w, sy, dlx)
                 add_trace(pts, (), "MEM", "EXEC", sp, dp, "mem_ext", 1, 26.0, 1.6, 0.65, 5.5)
 
-        # --- Internal Open CPU Core Datapath Buses (Real Bit Shapes!) ---
-        # 9. PC/FETCH -> DECODE (4-lane horizontal instruction word bus)
+        # --- Internal Open CPU Core Datapath Buses ---
         for bi in range(4):
             ly = pc_b.y + 1 + bi
             sp = add_pin(pc_b.x + pc_b.w - 1, ly, "right")
@@ -639,14 +670,13 @@ def _build_layout(cols: int, rows: int) -> _FullLayout:
             pts = _route_ortho([(sp[0] + 1, ly), (dp[0] - 1, ly)])
             add_trace(pts, (), "PC", "DECODE", sp, dp, "pc_dec", 3 - bi)
 
-        # 10. DECODE -> PIPELINE (2-lane status) & DECODE -> REG FILE / EXEC control drops
         for bi in range(2):
             ly = dec_b.y + 2 + bi
             sp = add_pin(dec_b.x + dec_b.w - 1, ly, "right")
             dp = add_pin(pipe_b.x, ly, "left")
             pts = _route_ortho([(sp[0] + 1, ly), (dp[0] - 1, ly)])
             add_trace(pts, (), "DECODE", "PIPE", sp, dp, "ctrl", bi)
-        # Drop from DECODE to REG FILE & EXEC
+
         for bi, tx in enumerate((reg_b.x + 15, alu_x + 5)):
             sy = dec_b.y + dec_b.h
             dy = (reg_b.y if bi == 0 else alu_y) - 1
@@ -656,11 +686,9 @@ def _build_layout(cols: int, rows: int) -> _FullLayout:
             else:
                 sx = dec_b.x + 3 if bi == 0 else dec_b.x + dec_b.w - 4
                 sp = add_pin(sx, dec_b.y + dec_b.h - 1, "down")
-                mid_y = sy
-                pts = _route_ortho([(sx, sy), (tx, mid_y), (tx, dy)])
+                pts = _route_ortho([(sx, sy), (tx, sy), (tx, dy)])
             add_trace(pts, (), "DECODE", "REG" if bi == 0 else "EXEC", sp, None, "ctrl", bi + 1, single_glyph="│")
 
-        # 11. REG FILE -> V-Notched EXEC: 4-lane Operand Bus A (upper) & 4-lane Operand Bus B (lower)
         for bi in range(4):
             ly = alu_y + 1 + bi
             sp = add_pin(reg_b.x + reg_b.w - 1, ly, "right")
@@ -673,7 +701,6 @@ def _build_layout(cols: int, rows: int) -> _FullLayout:
             pts = _route_ortho([(sp[0] + 1, ly), (alu_x - 1, ly)])
             add_trace(pts, (0.5,) if bi == 3 else (), "REG", "EXEC", sp, None, "op_b", 3 - bi)
 
-        # 12. Internal Writeback (WB) Feedback Loop: bottom of EXEC -> REG FILE (2 concentric lanes)
         for bi in range(2):
             tap_x = alu_x + alu_w - 6 + bi * 3
             bot_y = alu_y + alu_h + 1 + bi
@@ -682,6 +709,28 @@ def _build_layout(cols: int, rows: int) -> _FullLayout:
                 dp = add_pin(reg_in_x, reg_b.y + reg_b.h - 1, "down")
                 pts = _route_ortho([(tap_x, alu_y + alu_h), (tap_x, bot_y), (reg_in_x, bot_y), (reg_in_x, reg_b.y + reg_b.h)])
                 add_trace(pts, (0.4, 0.72), "EXEC", "REG", None, dp, "wb", 3 - bi * 2)
+
+        # Silkscreen bus labels & SMT decoupling passives in open substrate pockets!
+        silkscreen_labels.extend([
+            (cx0 + 18, 3, "CLK_RAIL 48MHz"),
+            (reg_b.x + reg_b.w + 1, alu_y, "OP_A 4b"),
+            (reg_b.x + reg_b.w + 1, alu_y + alu_h - 1, "OP_B 4b"),
+            (reg_b.x + 15, alu_y + alu_h + 1, "WB[3:0]"),
+            (cols // 2 - 4, base_by - 1, "DMA[3:0]"),
+            (lx + 6, clk.y + clk.h + 2, "C1 ┤├"),
+            (lx + 6, clk.y + clk.h + 4, "R1 ▒▒"),
+            (lx + 6, io_b.y - 3, "C2 ┤├"),
+            (rx + 4, alu_ext.y + alu_ext.h + 2, "C3 ┤├"),
+            (rx + 4, mem_ext.y - 3, "R2 ▒▒"),
+        ])
+        passives.extend([
+            (lx + 1, clk.y + clk.h + 3, "⊕"),
+            (rx + pw, alu_ext.y + alu_ext.h + 3, "⊕"),
+            (cx0 - 2, cy0 - 1, "┌"),
+            (cx0 + 61, cy0 - 1, "┐"),
+            (cx0 - 2, alu_y + alu_h, "└"),
+            (cx0 + 61, alu_y + alu_h, "┘"),
+        ])
 
     elif cols >= 74 and rows >= 22:
         mode = "std"
@@ -715,7 +764,6 @@ def _build_layout(cols: int, rows: int) -> _FullLayout:
             "REG": reg_b,
         }
 
-        # Outer rails (pinned beside centered chip labels so labels stay crisp)
         clk_tx = clk.x + 2
         alu_tx = alu_ext.x + alu_ext.w - 3
         sp = add_pin(clk_tx, clk.y, "up")
@@ -736,7 +784,6 @@ def _build_layout(cols: int, rows: int) -> _FullLayout:
         dp = add_pin(mx, mem_ext.y + mem_ext.h - 1, "down")
         add_trace(_route_ortho([(ix, io_b.y + io_b.h), (ix, by), (mx, by), (mx, mem_ext.y + mem_ext.h)]), (0.5,), "I/O", "MEM", sp, dp, "dma", 3, 32.0, 1.7, 0.25, 6.0)
 
-        # Peripherals <-> Core
         sp = add_pin(clk.x + clk.w - 1, clk.y + 2, "right")
         dp = add_pin(pc_b.x, pc_b.y + 2, "left")
         add_trace(_route_ortho([(sp[0] + 1, sp[1]), (dp[0] - 1, dp[1])]), (), "CLK", "PC", sp, dp, "clk", 0, 22.0, 1.0, 0.1, 4.0)
@@ -763,7 +810,6 @@ def _build_layout(cols: int, rows: int) -> _FullLayout:
             dlx = bundle_diag(alu_x + alu_w, mem_ext.x - 1, abs(my - sy), lane, 2, rising=False)
             add_trace(_route_chamfer_h(alu_x + alu_w, sy, dp[0] - 1, my, dlx), (), "EXEC", "MEM", None, dp, "mem_ext", 3 - lane, 24.0, 1.6, 0.0, 4.5)
 
-        # Internal Core Buses
         for bi in range(2):
             ly = pc_b.y + 1 + bi
             sp = add_pin(pc_b.x + pc_b.w - 1, ly, "right")
@@ -786,6 +832,11 @@ def _build_layout(cols: int, rows: int) -> _FullLayout:
         if wb_y < by:
             dp = add_pin(reg_b.x + 7, reg_b.y + reg_b.h - 1, "down")
             add_trace(_route_ortho([(alu_x + 8, alu_y + alu_h), (alu_x + 8, wb_y), (reg_b.x + 7, wb_y), (reg_b.x + 7, reg_b.y + reg_b.h)]), (0.5,), "EXEC", "REG", None, dp, "wb", 3)
+
+        silkscreen_labels.extend([
+            (lx + 4, clk.y + clk.h + 2, "C1┤├"),
+            (rx + 2, alu_ext.y + alu_ext.h + 2, "R1▒▒"),
+        ])
     else:
         mode = "compact"
         rw = max(11, min(14, cols // 4))
@@ -802,17 +853,49 @@ def _build_layout(cols: int, rows: int) -> _FullLayout:
         add_trace(_route_ortho([(reg_b.x + reg_b.w, alu_y + alu_h - 2), (alu_x - 1, alu_y + alu_h - 2)]), (), "REG", "EXEC", None, None, "op_b", 2)
         add_trace(_route_ortho([(alu_x + alu_w, alu_y + alu_h // 2), (mem_ext.x - 1, alu_y + alu_h // 2)]), (), "EXEC", "MEM", None, None, "mem_ext", 3)
 
-    # Full-screen PCB mounting brackets, holes, and silkscreen
+    # Track occupied cells so silkscreen/passives never collide with traces or chips
+    occupied: set[tuple[int, int]] = set()
+    for tr in traces:
+        occupied.update(tr.points)
+    for b in boxes.values():
+        for py in range(b.y, b.y + b.h):
+            for px in range(b.x, b.x + b.w):
+                occupied.add((px, py))
+    for py in range(alu_y, alu_y + alu_h):
+        for px in range(alu_x, alu_x + alu_w):
+            occupied.add((px, py))
+
+    # Full-screen PCB mounting brackets, holes, edge-connector pads, and silkscreen
     for cx, cy, corner in ((1, 0, "┌"), (cols - 2, 0, "┐"), (1, rows - 1, "└"), (cols - 2, rows - 1, "┘")):
         static_cells.append((cx, cy, corner, "board_dim", 2))
     for cx, cy in ((3, 0), (cols - 4, 0), (3, rows - 1), (cols - 4, rows - 1)):
         static_cells.append((cx, cy, "◎", "board_via", 0))
 
-    header = " PCB-REV5 · OPEN CPU CORE & LOGIC BUS " if mode == "wide" else " PCB-REV5 · CPU CORE "
+    header = " PCB-REV5 · OPEN CPU CORE · 4-BIT PIPELINE " if mode == "wide" else " PCB-REV5 · CPU CORE "
     for idx, ch in enumerate(header):
         tx = 6 + idx
-        if tx < cols - 6:
+        if tx < cols - 14:
             static_cells.append((tx, 0, ch, "board_dim", 2))
+    if mode == "wide" and cols >= 100:
+        for idx, ch in enumerate("VDD 1.2V · GND"):
+            tx = cols - 20 + idx
+            if tx > 6 + len(header) + 2:
+                static_cells.append((tx, 0, ch, "board_dim", 2))
+
+    # Edge-connector gold fingers on top-right / bottom-left perimeter
+    if mode == "wide":
+        for gx in range(cols - 18, cols - 6, 2):
+            if (gx, rows - 1) not in occupied:
+                static_cells.append((gx, rows - 1, "╤", "board_via", 2))
+        for gx in range(6, 18, 2):
+            if (gx, rows - 1) not in occupied:
+                static_cells.append((gx, rows - 1, "╤", "board_via", 2))
+
+    for sx, sy, stext in silkscreen_labels:
+        _add_silkscreen_text(static_cells, occupied, sx, sy, stext, cols, rows)
+    for px, py, pg in passives:
+        if 1 <= px < cols - 1 and 1 <= py < rows - 1 and (px, py) not in occupied:
+            static_cells.append((px, py, pg, "board_dim", 2))
 
     # Static copper traces & vias
     for tr in traces:
@@ -822,7 +905,6 @@ def _build_layout(cols: int, rows: int) -> _FullLayout:
             else:
                 static_cells.append((px, py, g, "trace_dim", 2))
 
-    # Peripheral & open core unit frames
     for b in boxes.values():
         _add_box_frame(static_cells, b, pin_map)
 
@@ -844,7 +926,7 @@ def _build_layout(cols: int, rows: int) -> _FullLayout:
 
 
 def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float, float], None]:
-    """Create a cached OKLab-colored full-screen PCB + open internal CPU core renderer."""
+    """Create a cached OKLab-colored full-screen PCB + detailed open CPU core renderer."""
     spec = _PALETTE_STOPS.get(palette, _PALETTE_STOPS[PALETTES[0]])
     trace_lut = build_oklab_lut(spec["trace"], size=48)
     bit1_lut = build_oklab_lut(spec["bit1"], size=48)
@@ -886,7 +968,7 @@ def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float,
         layout = cached_layout
         back = surf.back
 
-        # 1. Stamp static full-screen PCB, peripherals, open CPU core units, and V-notched EXEC.
+        # 1. Stamp static PCB, SMT passives, silkscreen, peripherals, open CPU core, and EXEC wedge.
         for x, y, glyph, role, attrs in layout.static_cells:
             if 0 <= x < cols and 0 <= y < rows:
                 back[y][x] = (glyph, role_colors[role], None, attrs)
@@ -895,6 +977,7 @@ def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float,
         step_idx = int(t // cycle_sec) % len(_EXEC_TRACE)
         phase = (t % cycle_sec) / cycle_sec
         cur = _EXEC_TRACE[step_idx]
+        nxt = _EXEC_TRACE[(step_idx + 1) % len(_EXEC_TRACE)]
         prv = _EXEC_TRACE[(step_idx - 1) % len(_EXEC_TRACE)]
 
         def _prog(p: float, s: float, e: float) -> float:
@@ -911,11 +994,12 @@ def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float,
         wb_prev = _prog(phase, 0.00, 0.30)
 
         ic_pulse: dict[str, float] = {k: 0.0 for k in layout.boxes}
+        pin_pulse: dict[tuple[int, int], tuple[float, bool]] = {}
         clk_beat = clamp(1.0 - ((t % 0.45) / 0.22))
         if "CLK" in ic_pulse:
             ic_pulse["CLK"] = clk_beat * 0.9
 
-        # 3. Animate real binary bit shapes (`1`/`█`/`▓` vs `0`/`○`/`·`) on BOTH internal & external buses!
+        # 3. Animate real binary bit shapes (`1`/`█`/`▓` vs `0`/`○`/`·`) & pin sparks on all buses!
         active_pkts = 0
         for tr_idx, tr in enumerate(layout.traces):
             pts = tr.points
@@ -950,7 +1034,6 @@ def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float,
                     prog = -1.0
                     bit_val = 0
             else:
-                # Continuous peripheral bus packets (CLK rails, I/O, DMA, ALU->MEM, return paths)
                 cyc = (t + tr.phase) % tr.period
                 travel = (n_pts + tr.trail_len) / tr.speed
                 if cyc >= travel:
@@ -966,10 +1049,22 @@ def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float,
                 continue
 
             active_pkts += 1
-            if prog > 0.78 and tr.dst in ic_pulse:
-                ic_pulse[tr.dst] = max(ic_pulse[tr.dst], 1.0 - (prog - 0.78) / 0.22)
-            if prog < 0.22 and tr.src in ic_pulse:
-                ic_pulse[tr.src] = max(ic_pulse[tr.src], 0.8 * (1.0 - prog / 0.22))
+            if prog < 0.22:
+                s = 1.0 - prog / 0.22
+                if tr.src in ic_pulse:
+                    ic_pulse[tr.src] = max(ic_pulse[tr.src], s * 0.8)
+                if tr.src_pin is not None:
+                    prev_p = pin_pulse.get(tr.src_pin)
+                    if prev_p is None or s > prev_p[0]:
+                        pin_pulse[tr.src_pin] = (s, is_clk)
+            if prog > 0.76:
+                s = 1.0 - (prog - 0.76) / 0.24
+                if tr.dst in ic_pulse:
+                    ic_pulse[tr.dst] = max(ic_pulse[tr.dst], s)
+                if tr.dst_pin is not None:
+                    prev_p = pin_pulse.get(tr.dst_pin)
+                    if prev_p is None or s > prev_p[0]:
+                        pin_pulse[tr.dst_pin] = (s, is_clk)
 
             trail = min(tr.trail_len, max(2.8, n_pts * 0.48))
             head_pos = prog * (n_pts + trail * 0.65)
@@ -997,8 +1092,8 @@ def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float,
                 if dist < 1.15:
                     if is_clk:
                         glyph = "✦" if (int(t * 10 + tr_idx) & 1) else "█"
-                    elif is_via and is_high:
-                        glyph = "●"
+                    elif is_via:
+                        glyph = "●" if is_high else "○"
                     else:
                         glyph = "1" if is_high else "0"
                     back[py][px] = (glyph, lut[-1], None, 1 if (is_high or is_clk) else 0)
@@ -1016,20 +1111,34 @@ def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float,
                     fg = lut[min(max_i, max(5, int(energy * 0.72 * max_i)))]
                     back[py][px] = (glyph, fg, None, 2)
 
+        # Crisp pin launch/arrival sparks
+        for (px, py), (strength, is_clk_pin) in pin_pulse.items():
+            if not (0 <= px < cols and 0 <= py < rows) or strength < 0.25:
+                continue
+            lut = clk_lut if is_clk_pin else bit1_lut
+            if strength > 0.65:
+                back[py][px] = ("✦", lut[-1], None, 1)
+            else:
+                back[py][px] = ("●", lut[-4], None, 1)
+
         # 4. Peripheral Chip Interiors (CLK, I/O, ALU, MEM)
         tick = int(t * 10.0)
+        cyc_num = int(t * 24.0) & 0xFFFF
         if "CLK" in layout.boxes:
             b = layout.boxes["CLK"]
             p = ic_pulse["CLK"]
             xtal = "✦" if p > 0.55 else ("◈" if p > 0.25 else "○")
-            txt = f"{xtal} 48MHz" if b.w >= 12 else f"{xtal} 48M"
-            surf.draw_text(b.x + 2, b.y + 2, txt[: b.w - 3], fg=clk_lut[-1] if p > 0.45 else clk_lut[34], bg=None, attrs=1 if p > 0.45 else 0)
-            if b.h >= 7:
-                wave_pat = "┌─┐_┌─┐_┌─┐_"
+            txt = f"{xtal} 48.0MHz" if b.w >= 14 else f"{xtal} 48M"
+            surf.draw_text(b.x + 2, b.y + 1, txt[: b.w - 3], fg=clk_lut[-1] if p > 0.45 else clk_lut[34], bg=None, attrs=1 if p > 0.45 else 0)
+            if b.h >= 8:
+                surf.draw_text(b.x + 2, b.y + 2, "XTAL ┤█├ PLL●"[: b.w - 3], fg=trace_lut[36] if p > 0.35 else ic_lut[20], bg=None, attrs=0 if p > 0.35 else 2)
+                wave_hi = "┌─┐_┌─┐_┌─┐_┌─┐_"
+                wave_lo = "└─┘‾└─┘‾└─┘‾└─┘‾"
                 sh = tick % 4
-                wstr = (wave_pat[sh:] + wave_pat[:sh])[: b.w - 4]
-                surf.draw_text(b.x + 2, b.y + 4, wstr, fg=clk_lut[40] if p > 0.35 else clk_lut[22], bg=None, attrs=0 if p > 0.35 else 2)
-                surf.draw_text(b.x + 2, b.y + 5, "SYNC LOCK", fg=ic_lut[18], bg=None, attrs=2)
+                w_len = max(4, b.w - 4)
+                surf.draw_text(b.x + 2, b.y + 4, (wave_hi[sh:] + wave_hi[:sh])[:w_len], fg=clk_lut[-1] if p > 0.35 else clk_lut[26], bg=None, attrs=1 if p > 0.45 else 0)
+                surf.draw_text(b.x + 2, b.y + 5, (wave_lo[sh:] + wave_lo[:sh])[:w_len], fg=clk_lut[24], bg=None, attrs=2)
+                surf.draw_text(b.x + 2, b.y + 7, f"CYC:{cyc_num:04X}"[: b.w - 3], fg=ic_lut[22], bg=None, attrs=2)
 
         if "I/O" in layout.boxes:
             b = layout.boxes["I/O"]
@@ -1037,49 +1146,65 @@ def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float,
             tx_on = (tick % 6) < 3 or p > 0.4
             rx_on = ((tick + 3) % 6) < 3 or p > 0.3
             io_str = f"{'●' if tx_on else '○'}TX {'●' if rx_on else '○'}RX"
-            surf.draw_text(b.x + 2, b.y + 2, io_str[: b.w - 3], fg=bit1_lut[-1] if p > 0.4 else trace_lut[36], bg=None, attrs=1 if p > 0.4 else 0)
-            if b.h >= 7:
-                fifo = f"IN {cur.val_a:04b}"
-                surf.draw_text(b.x + 2, b.y + 4, fifo[: b.w - 3], fg=bit1_lut[34] if p > 0.3 else ic_lut[24], bg=None, attrs=0 if p > 0.3 else 2)
-                surf.draw_text(b.x + 2, b.y + 5, "DMA READY", fg=ic_lut[18], bg=None, attrs=2)
+            surf.draw_text(b.x + 2, b.y + 1, io_str[: b.w - 3], fg=bit1_lut[-1] if p > 0.4 else trace_lut[36], bg=None, attrs=1 if p > 0.4 else 0)
+            if b.h >= 8:
+                irq_on = cur.carry == 1 and ex_prog >= 0.0
+                surf.draw_text(b.x + 2, b.y + 2, f"IRQ:{'●' if irq_on else '○'} DMA:●"[: b.w - 3], fg=bit1_lut[-1] if irq_on else ic_lut[22], bg=None, attrs=1 if irq_on else 2)
+                surf.draw_text(b.x + 2, b.y + 4, f"IN  {cur.val_a:04b}"[: b.w - 3], fg=bit1_lut[36] if p > 0.3 else ic_lut[26], bg=None, attrs=0 if p > 0.3 else 2)
+                surf.draw_text(b.x + 2, b.y + 5, f"OUT {cur.result:04b}"[: b.w - 3], fg=trace_lut[40] if p > 0.3 else ic_lut[22], bg=None, attrs=0 if p > 0.3 else 2)
+                lvl = int(clamp(p + 0.25) * 4)
+                bar = "▓" * lvl + "░" * (4 - lvl)
+                surf.draw_text(b.x + 2, b.y + 7, f"FIFO {bar}"[: b.w - 3], fg=trace_lut[34], bg=None, attrs=2)
 
         if "ALU" in layout.boxes:
             b = layout.boxes["ALU"]
             p = ic_pulse["ALU"]
             op_s = f"{_OP_SYM[cur.op]} {cur.op} FPU" if b.w >= 13 else f"{_OP_SYM[cur.op]} {cur.op}"
-            surf.draw_text(b.x + 2, b.y + 2, op_s[: b.w - 3], fg=alu_lut[-1] if p > 0.35 else alu_lut[32], bg=None, attrs=1 if p > 0.35 else 0)
-            if b.h >= 7:
-                res_s = f"OUT {cur.result:04b}"
-                surf.draw_text(b.x + 2, b.y + 4, res_s[: b.w - 3], fg=bit1_lut[-1] if p > 0.4 else ic_lut[28], bg=None, attrs=1 if p > 0.4 else 0)
-                bar = "".join("▓" if ((cur.result >> (3 - i)) & 1) else "░" for i in range(4))
-                surf.draw_text(b.x + 2, b.y + 5, f"VEC {bar}", fg=trace_lut[38] if p > 0.3 else ic_lut[20], bg=None, attrs=0 if p > 0.3 else 2)
+            surf.draw_text(b.x + 2, b.y + 1, op_s[: b.w - 3], fg=alu_lut[-1] if p > 0.35 else alu_lut[34], bg=None, attrs=1 if p > 0.35 else 0)
+            if b.h >= 8:
+                v0 = "".join("▓" if ((cur.val_a >> (3 - i)) & 1) else "░" for i in range(4))
+                v1 = "".join("▓" if ((cur.val_b >> (3 - i)) & 1) else "░" for i in range(4))
+                vo = "".join("█" if ((cur.result >> (3 - i)) & 1) else "░" for i in range(4))
+                surf.draw_text(b.x + 2, b.y + 3, f"V0  {v0}"[: b.w - 3], fg=bit1_lut[34], bg=None, attrs=0)
+                surf.draw_text(b.x + 2, b.y + 4, f"V1  {v1}"[: b.w - 3], fg=bit0_lut[34], bg=None, attrs=0)
+                surf.draw_text(b.x + 2, b.y + 5, f"RES {vo}"[: b.w - 3], fg=bit1_lut[-1] if p > 0.35 else trace_lut[40], bg=None, attrs=1 if p > 0.35 else 0)
+                surf.draw_text(b.x + 2, b.y + 7, f"OUT 0x{cur.result:X} C{cur.carry}"[: b.w - 3], fg=ic_lut[24], bg=None, attrs=2)
 
         if "MEM" in layout.boxes:
             b = layout.boxes["MEM"]
             p = ic_pulse["MEM"]
             m_now = cur.mem_after if phase >= 0.88 else cur.mem_before
-            n_rows = min(4, b.h - 2)
-            for mi in range(n_rows):
-                ry = b.y + 1 + mi * (2 if b.h >= 9 and mi < 4 else 1)
-                if ry >= b.y + b.h - 1:
-                    break
-                hit = (mi == cur.rd) and (res_prog >= 0.65 or p > 0.35)
-                mark = "▓" if hit else "░"
-                surf.set_glyph(b.x + 1, ry, mark, fg=bit1_lut[-1] if hit else trace_lut[18], attrs=1 if hit else 2)
-                lbl = f"M{mi} {m_now[mi]:04b}" if b.w >= 12 else f"{mi}:{m_now[mi]:04b}"
-                surf.draw_text(b.x + 3, ry, lbl[: b.w - 4], fg=bit1_lut[-1] if hit else ic_lut[28], bg=None, attrs=1 if hit else 0)
+            if b.h >= 8:
+                we_on = res_prog >= 0.55
+                surf.draw_text(b.x + 2, b.y + 1, f"A:0x0{cur.rd} W{'●' if we_on else '○'}"[: b.w - 3], fg=bit1_lut[-1] if we_on else ic_lut[24], bg=None, attrs=1 if we_on else 2)
+                for mi in range(4):
+                    ry = b.y + 3 + mi
+                    hit = (mi == cur.rd) and (we_on or p > 0.35)
+                    mark = "▸" if hit else "░"
+                    surf.set_glyph(b.x + 1, ry, mark, fg=bit1_lut[-1] if hit else trace_lut[18], attrs=1 if hit else 2)
+                    lbl = f"M{mi} {m_now[mi]:04b} {m_now[mi]:X}"
+                    surf.draw_text(b.x + 3, ry, lbl[: b.w - 4], fg=bit1_lut[-1] if hit else ic_lut[28], bg=None, attrs=1 if hit else 0)
+                surf.draw_text(b.x + 2, b.y + 7, "SRAM 4x4B"[: b.w - 3], fg=ic_lut[18], bg=None, attrs=2)
+            else:
+                for mi in range(min(3, b.h - 2)):
+                    ry = b.y + 1 + mi
+                    hit = (mi == cur.rd) and (res_prog >= 0.65 or p > 0.35)
+                    surf.draw_text(b.x + 2, ry, f"{mi}:{m_now[mi]:04b}"[: b.w - 3], fg=bit1_lut[-1] if hit else ic_lut[28], bg=None, attrs=1 if hit else 0)
 
-        # 5. Open Internal CPU Core Units (PC, DECODE, PIPELINE, REG FILE, V-Notched EXEC)
+        # 5. Open Internal CPU Core Units (PC/FETCH, DECODE/CTRL, PIPELINE, REG FILE)
         if "PC" in layout.boxes:
             b = layout.boxes["PC"]
             hi = if_prog >= 0.0
-            surf.draw_text(b.x + 2, b.y + 1, f"0x{cur.pc:02X}", fg=clk_lut[-1] if hi else ic_lut[34], bg=None, attrs=1 if hi else 0)
+            surf.draw_text(b.x + 2, b.y + 1, f"PC:0x{cur.pc:02X}"[: b.w - 3], fg=clk_lut[-1] if hi else ic_lut[36], bg=None, attrs=1 if hi else 0)
             if b.h >= 5:
                 ibits = f"{cur.inst_word:08b}" if b.w >= 14 else f"{cur.inst_word >> 4:04b}"
                 for bi, ch in enumerate(ibits[: max(1, b.w - 4)]):
                     is_one = ch == "1"
-                    surf.set_glyph(b.x + 2 + bi, b.y + 2, ch, fg=bit1_lut[-1] if (is_one and hi) else (bit1_lut[32] if is_one else bit0_lut[24]), attrs=1 if (is_one and hi) else (0 if is_one else 2))
-                surf.draw_text(b.x + 2, b.y + 4, f"PC+4 ▸ 0x{(cur.pc + 4) & 0xFF:02X}"[: b.w - 3], fg=ic_lut[20], bg=None, attrs=2)
+                    # First 3 bits = opcode (cyan), rest = regs (gold)
+                    base_lut = clk_lut if bi < 3 else bit1_lut
+                    surf.set_glyph(b.x + 2 + bi, b.y + 2, ch, fg=base_lut[-1] if (is_one and hi) else (base_lut[32] if is_one else bit0_lut[24]), attrs=1 if (is_one and hi) else (0 if is_one else 2))
+                surf.draw_text(b.x + 2, b.y + 3, f"Q0:{cur.op} Q1:{nxt.op}"[: b.w - 3], fg=trace_lut[36] if hi else ic_lut[20], bg=None, attrs=0 if hi else 2)
+                surf.draw_text(b.x + 2, b.y + 4, f"NEXT ▸ 0x{(cur.pc + 4) & 0xFF:02X}"[: b.w - 3], fg=ic_lut[18], bg=None, attrs=2)
 
         if "DECODE" in layout.boxes:
             b = layout.boxes["DECODE"]
@@ -1087,23 +1212,29 @@ def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float,
             asm = f"{cur.op:<3} R{cur.rd},R{cur.rs1},R{cur.rs2}"
             surf.draw_text(b.x + 2, b.y + 1, asm[: b.w - 3], fg=bit1_lut[-1] if hi else ic_lut[38], bg=None, attrs=1 if hi else 0)
             if b.h >= 5:
-                surf.draw_text(b.x + 2, b.y + 2, f"OP:{_OP_CODE[cur.op]:03b} WE:1"[: b.w - 3], fg=clk_lut[40] if hi else ic_lut[22], bg=None, attrs=0 if hi else 2)
+                surf.draw_text(b.x + 2, b.y + 2, f"OP:{_OP_CODE[cur.op]:03b} WE:1 ALU:1"[: b.w - 3], fg=clk_lut[40] if hi else ic_lut[22], bg=None, attrs=0 if hi else 2)
+                # Micro-op control bit bar
+                uop = "".join("▓" if (((cur.inst_word >> i) & 1) and hi) else ("▒" if ((cur.inst_word >> i) & 1) else "░") for i in range(7, -1, -1))
+                surf.draw_text(b.x + 2, b.y + 3, f"uOP {uop}"[: b.w - 3], fg=bit1_lut[38] if hi else ic_lut[20], bg=None, attrs=0 if hi else 2)
                 surf.draw_text(b.x + 2, b.y + 4, f"S1:R{cur.rs1} S2:R{cur.rs2} D:R{cur.rd}"[: b.w - 3], fg=trace_lut[40] if hi else ic_lut[18], bg=None, attrs=0 if hi else 2)
 
         if "PIPE" in layout.boxes:
             b = layout.boxes["PIPE"]
             stages = (
-                ("IF", if_prog >= 0.0),
-                ("ID", ctrl_prog >= 0.0),
-                ("EX", ex_prog >= 0.0),
-                ("WB", wb_prog >= 0.0 or wb_prev >= 0.0),
+                ("IF", if_prog),
+                ("ID", ctrl_prog),
+                ("EX", ex_prog),
+                ("WB", wb_prog if wb_prog >= 0.0 else wb_prev),
             )
-            for si, (sname, active) in enumerate(stages):
+            for si, (sname, pval) in enumerate(stages):
                 ry = b.y + 1 + si
                 if ry >= b.y + b.h - 1:
                     break
-                bar = "██" if active else "░░"
-                surf.draw_text(b.x + 2, ry, f"{sname} {bar}", fg=bit1_lut[-1] if active else ic_lut[18], bg=None, attrs=1 if active else 2)
+                active = pval >= 0.0
+                filled = int(clamp(pval) * 4.0) if active else 0
+                bar = "█" * filled + ("▓" if (active and filled < 4) else "")
+                bar = (bar + "░░░░")[:4]
+                surf.draw_text(b.x + 2, ry, f"{sname} {bar}"[: b.w - 3], fg=bit1_lut[-1] if active else ic_lut[18], bg=None, attrs=1 if active else 2)
 
         if "REG" in layout.boxes:
             b = layout.boxes["REG"]
@@ -1117,9 +1248,11 @@ def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float,
                 if ry >= b.y + b.h - 1:
                     break
                 val = regs_now[r_idx]
-                is_src = (0.0 <= op_prog < 0.48) and (r_idx == cur.rs1 or r_idx == cur.rs2)
+                is_a = (0.0 <= op_prog < 0.48) and (r_idx == cur.rs1)
+                is_b = (0.0 <= op_prog < 0.48) and (r_idx == cur.rs2)
+                is_src = is_a or is_b
                 is_wb = wb_flash and (r_idx == wb_reg)
-                tag = "▸" if is_src else ("✦" if is_wb else " ")
+                tag = "A" if is_a else ("B" if is_b else ("✦" if is_wb else " "))
                 surf.set_glyph(b.x + 1, ry, tag, fg=bit1_lut[-1] if (is_src or is_wb) else ic_lut[16], attrs=1 if (is_src or is_wb) else 2)
                 surf.draw_text(b.x + 2, ry, f"R{r_idx}", fg=alu_lut[-1] if is_wb else (bit1_lut[-1] if is_src else ic_lut[32]), bg=None, attrs=1 if (is_src or is_wb) else 0)
                 b_str = f"{val:04b}"
@@ -1132,10 +1265,14 @@ def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float,
                     else:
                         fg, at = (bit1_lut[34], 0) if is_one else (bit0_lut[22], 2)
                     surf.set_glyph(b.x + 5 + bi, ry, ch, fg=fg, attrs=at)
-                if b.w >= 18:
-                    surf.draw_text(b.x + b.w - 5, ry, f"0x{val:X}", fg=trace_lut[42] if (is_src or is_wb) else ic_lut[18], bg=None, attrs=0 if (is_src or is_wb) else 2)
+                if b.w >= 19:
+                    leds = "".join("▓" if ((val >> (3 - i)) & 1) else "░" for i in range(4))
+                    surf.draw_text(b.x + 10, ry, leds, fg=trace_lut[40] if (is_src or is_wb) else trace_lut[18], bg=None, attrs=0 if (is_src or is_wb) else 2)
+                    surf.draw_text(b.x + b.w - 4, ry, f"x{val:X}", fg=trace_lut[42] if (is_src or is_wb) else ic_lut[18], bg=None, attrs=0 if (is_src or is_wb) else 2)
+            if b.h >= 12:
+                surf.draw_text(b.x + 2, b.y + b.h - 2, f"SP:0x{(0xFC - (step_idx % 8) * 2):02X}  WB:R{wb_reg}"[: b.w - 3], fg=ic_lut[20], bg=None, attrs=2)
 
-        # 6. Iconic V-Notched Internal EXEC Bit-Slice Core
+        # 6. Super-Detailed V-Notched Internal EXEC Core with Live Carry-Ripple Arrows!
         ax, ay, aw, ah = layout.alu_x, layout.alu_y, layout.alu_w, layout.alu_h
         mid_y = layout.alu_notch_y
         alu_active = ex_prog >= 0.0
@@ -1154,7 +1291,22 @@ def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float,
                 surf.set_glyph(slice_x + 2 + bi * 2, ay + 3, a_bits[bi], fg=bit1_lut[-1] if (a_one and (alu_active or op_prog > 0.6)) else (bit1_lut[30] if a_one else bit0_lut[22]), attrs=1 if (a_one and alu_active) else (0 if a_one else 2))
                 surf.set_glyph(slice_x + 2 + bi * 2, ay + ah - 4, b_bits[bi], fg=bit1_lut[-1] if (b_one and (alu_active or op_prog > 0.6)) else (bit1_lut[30] if b_one else bit0_lut[22]), attrs=1 if (b_one and alu_active) else (0 if b_one else 2))
 
+            # Live 4-bit Full-Adder / Logic Gate Row + Right-to-Left Carry-Ripple Arrows (←)
             ripple_col = int(clamp(ex_prog) * 4.5) if alu_active else -1
+            if ah >= 13:
+                gate_y = mid_y - 1
+                op_ch = _OP_SYM[cur.op]
+                for bi in range(4):
+                    gx = slice_x + 2 + bi * 2
+                    r_idx = 3 - bi
+                    g_hit = alu_active and r_idx == ripple_col
+                    surf.set_glyph(gx, gate_y, op_ch, fg=alu_lut[-1] if g_hit else trace_lut[24], attrs=1 if g_hit else 2)
+                    if bi < 3:
+                        # Carry arrow propagating left from slice (bi+1) to slice (bi)
+                        c_bit = cur.carry_bits[bi + 1]
+                        c_hit = alu_active and (3 - (bi + 1)) <= ripple_col and c_bit == 1
+                        surf.set_glyph(gx + 1, gate_y, "←" if c_bit else "·", fg=bit1_lut[-1] if c_hit else ic_lut[16], attrs=1 if c_hit else 2)
+
             surf.draw_text(slice_x, mid_y, "=", fg=alu_lut[38] if alu_active else ic_lut[20], bg=None, attrs=1 if alu_active else 0)
             for bi in range(4):
                 rx = slice_x + 2 + bi * 2
