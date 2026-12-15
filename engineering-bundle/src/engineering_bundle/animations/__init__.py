@@ -40,12 +40,12 @@ class AnimationEntry:
         return importlib.import_module(self.module_name)
 
     def create_renderer(
-        self, palette: str | None = None
+        self, palette: str | None = None, **options: object
     ) -> Callable[[DiffSurface, float, float], None]:
-        """Instantiate the animation's frame renderer for ``palette``."""
+        """Instantiate the renderer with its palette and animation-specific options."""
         mod = self.load_module()
         chosen = palette if palette is not None else self.palettes[0]
-        return mod.create_renderer(chosen)
+        return mod.create_renderer(chosen, **options)
 
 
 def load_animation(slug_or_pkg: str) -> AnimationEntry:
