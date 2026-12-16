@@ -21,9 +21,9 @@ from christmas_bundle.engine import (
 SLUG = "tree"
 TITLE = "Glowing Evergreen Christmas Tree"
 DESCRIPTION = (
-    "Multi-tiered ANSI pine tree with shimmering tinsel garlands, twinkling "
-    "fairy lights with needle-glow halos, a pulsing 8-ray star, wrapped gifts, "
-    "and drifting Matrix-style snowfall."
+    "Multi-tiered ANSI pine tree adorned with chasing fairy lights and needle-glow "
+    "halos, flickering clip-on candles, ribbon bows, glass baubles, candy canes, "
+    "jingle bells, glistening bough icicles, animated gifts, and Matrix snowfall."
 )
 MODALITY = "ANSI Character Art + Shaded Blocks"
 PALETTES = ("classic", "frost", "hearth")
@@ -182,6 +182,24 @@ class _Ornament:
 
 
 @dataclass(frozen=True)
+class _DetailedDecor:
+    kind: str  # "candle", "bow", "bauble", "cane", "bell"
+    x: int
+    y: int
+    color_idx: int
+    phase: float
+    halo_cells: tuple[tuple[int, int, int], ...]
+
+
+@dataclass(frozen=True)
+class _IcicleDrop:
+    x: int
+    y: int
+    length: int
+    phase: float
+
+
+@dataclass(frozen=True)
 class _StaticCell:
     x: int
     y: int
@@ -230,6 +248,8 @@ class _SceneCache:
     tinsel: tuple[_TinselCell, ...]
     lights: tuple[_FairyLight, ...]
     ornaments: tuple[_Ornament, ...]
+    detailed_decor: tuple[_DetailedDecor, ...]
+    icicles: tuple[_IcicleDrop, ...]
     trunk_cells: tuple[_StaticCell, ...]
     snow_cells: tuple[_StaticCell, ...]
     gifts: tuple[_GiftBox, ...]
@@ -366,16 +386,16 @@ def _build_scene_cache(
             needle_lookup[(x, y)] = nc
             occupied_set.add((x, y))
 
-    # 2. Shimmering diagonal tinsel garlands draping across tiers
+    # 2. Shimmering diagonal tinsel & pearl-bead garlands draping across tiers
     tinsel_cells: list[_TinselCell] = []
     tinsel_coords: set[tuple[int, int]] = set()
-    num_garlands = 4 if tree_h >= 16 else 3
+    num_garlands = 5 if tree_h >= 18 else (4 if tree_h >= 14 else 3)
     for g in range(num_garlands):
-        v_start = 0.16 + g * (0.68 / max(1, num_garlands - 1))
+        v_start = 0.14 + g * (0.72 / max(1, num_garlands - 1))
         y_base = tree_top + v_start * (tree_bot - tree_top)
-        slope = (2.6 if g % 2 == 0 else -2.6) * (tree_h / 22.0)
-        sag = 1.6 * (tree_h / 22.0)
-        steps = max(24, max_hw * 3)
+        slope = (2.5 if g % 2 == 0 else -2.5) * (tree_h / 22.0)
+        sag = 1.65 * (tree_h / 22.0)
+        steps = max(28, max_hw * 3)
         for s in range(steps + 1):
             u = -0.88 + 1.76 * (s / steps)
             gy = int(round(y_base + slope * u + sag * (1.0 - u * u)))
@@ -387,13 +407,92 @@ def _build_scene_cache(
                 tinsel_coords.add((gx, gy))
                 tinsel_cells.append(_TinselCell(x=gx, y=gy, u=u, garland_idx=g))
 
-    # 3. Twinkling fairy lights with adjacent needle halo cells + miniature ornaments
+    # 3a. Multi-cell detailed lighted decorations (clip-on candles, bows, baubles, candy canes, bells)
+    detailed_decor: list[_DetailedDecor] = []
+    decor_footprint: set[tuple[int, int]] = set()
+    decor_kinds = ("candle", "bow", "bauble", "bell", "cane")
+    target_detailed = 12 if tree_h >= 18 else (7 if tree_h >= 13 else 4)
+
+    decor_candidates: list[tuple[int, int]] = []
+    for y in range(tree_top + 4, tree_bot - 1):
+        hw = row_halfwidths.get(y, 0)
+        if hw < 5:
+            continue
+        for x in range(cx - hw + 2, cx + hw - 1):
+            if (x, y) in needle_lookup and (x, y) not in tinsel_coords:
+                decor_candidates.append((x, y))
+    decor_candidates.sort(key=lambda p: hash2d(p[0], p[1], 521))
+
+    placed_detailed: list[tuple[int, int]] = []
+    for x, y in decor_candidates:
+        if len(detailed_decor) >= target_detailed:
+            break
+        # Ensure clean 3x2 / 3x3 breathing room from other detailed pieces
+        too_close = False
+        for px, py in placed_detailed:
+            dx = (x - px) * 0.45
+            dy = y - py
+            if dx * dx + dy * dy < 11.5:
+                too_close = True
+                break
+        if too_close:
+            continue
+        # Verify surrounding cells are inside the tree foliage
+        if (x - 1, y) not in needle_lookup or (x + 1, y) not in needle_lookup or (x, y - 1) not in needle_lookup:
+            continue
+
+        idx = len(detailed_decor)
+        kind = decor_kinds[idx % len(decor_kinds)]
+        halo: list[tuple[int, int, int]] = []
+        if kind in ("candle", "bauble", "bell"):
+            for oy in range(-2, 2):
+                for ox in range(-3, 4):
+                    if ox == 0 and oy == 0:
+                        continue
+                    nx, ny = x + ox, y + oy
+                    if (nx, ny) in needle_lookup and (nx, ny) not in tinsel_coords:
+                        dsq = ox * ox + oy * oy * 2
+                        if dsq <= 6:
+                            halo.append((nx, ny, dsq))
+
+        detailed_decor.append(
+            _DetailedDecor(
+                kind=kind,
+                x=x,
+                y=y,
+                color_idx=idx % len(spec.ornament_colors),
+                phase=hash2d(x, y, 547) * math.tau,
+                halo_cells=tuple(halo),
+            )
+        )
+        placed_detailed.append((x, y))
+        for fy in range(y - 1, y + 2):
+            for fx in range(x - 1, x + 2):
+                decor_footprint.add((fx, fy))
+
+    # 3b. Glistening crystal icicle drops hanging off outer tier bough tips
+    icicles: list[_IcicleDrop] = []
+    for y in range(tree_top + 4, tree_bot):
+        hw = row_halfwidths.get(y, 0)
+        hw_next = row_halfwidths.get(y + 1, 0)
+        # Detect scalloped tier bough tips (where width steps inward right below)
+        if hw >= 5 and hw_next < hw:
+            for side in (-1, 1):
+                ix = cx + side * hw
+                iy = y + 1
+                if 1 <= ix < cols - 1 and 1 <= iy < tree_bot and (ix, iy) not in needle_lookup:
+                    drop_len = 2 if (tree_h >= 18 and (y % 2 == 0) and (ix, iy + 1) not in needle_lookup) else 1
+                    icicles.append(_IcicleDrop(x=ix, y=iy, length=drop_len, phase=hash2d(ix, iy, 587) * math.tau))
+                    for d in range(drop_len):
+                        occupied_set.add((ix, iy + d))
+
+    # 3c. Dense chasing fairy lights with additive needle halos + glossy miniature ornaments
     lights: list[_FairyLight] = []
     ornaments: list[_Ornament] = []
-    used_decor: set[tuple[int, int]] = set(tinsel_coords)
+    used_decor: set[tuple[int, int]] = set(tinsel_coords) | decor_footprint
 
-    target_lights = 18 if tree_h >= 18 else 12
-    target_ornaments = 8 if tree_h >= 18 else 5
+    target_lights = 36 if tree_h >= 18 else 22
+    target_ornaments = 14 if tree_h >= 18 else 8
     candidates: list[tuple[int, int]] = []
     for y in range(tree_top + 2, tree_bot):
         hw = row_halfwidths.get(y, 0)
@@ -403,9 +502,9 @@ def _build_scene_cache(
             if (x, y) in needle_lookup and (x, y) not in used_decor:
                 candidates.append((x, y))
 
-    # Deterministic stratified selection for balanced spacing
+    # Deterministic stratified selection for balanced sparkling distribution
     candidates.sort(key=lambda p: hash2d(p[0], p[1], 613))
-    min_dist_sq = 6 if tree_h >= 18 else 5
+    min_dist_sq = 3.8 if tree_h >= 18 else 3.2
     placed: list[tuple[int, int]] = []
 
     for x, y in candidates:
@@ -420,8 +519,8 @@ def _build_scene_cache(
             continue
         placed.append((x, y))
 
-        if len(lights) < target_lights and (len(placed) % 3 != 0 or len(ornaments) >= target_ornaments):
-            halo: list[tuple[int, int, int]] = []
+        if len(lights) < target_lights and (len(placed) % 4 != 0 or len(ornaments) >= target_ornaments):
+            halo = []
             for oy in range(-1, 2):
                 for ox in range(-2, 3):
                     if ox == 0 and oy == 0:
@@ -438,13 +537,13 @@ def _build_scene_cache(
                     y=y,
                     color_idx=idx % len(spec.light_colors),
                     phase=hash2d(x, y, 701) * math.tau,
-                    freq=2.1 + hash2d(x, y, 733) * 1.9,
+                    freq=2.2 + hash2d(x, y, 733) * 2.1,
                     halo_cells=tuple(halo),
                 )
             )
         elif len(ornaments) < target_ornaments:
             idx = len(ornaments)
-            orn_glyph = ("●", "◎", "○")[idx % 3]
+            orn_glyph = ("●", "◎", "◈", "○")[idx % 4]
             ornaments.append(
                 _Ornament(
                     x=x,
@@ -525,10 +624,17 @@ def _build_scene_cache(
             snow_cells.append(_StaticCell(x=x, y=y, glyph=glyph, fg=fg, attrs=attrs))
             occupied_set.add((x, y))
 
-    # 6. Wrapped gift boxes resting cleanly on the snowdrift beside the trunk
+    # 6. Wrapped animated gift boxes resting cleanly on the snowdrift beside the trunk
     gifts: list[_GiftBox] = []
     gift_specs: list[tuple[int, int, int, int]] = []  # (offset_x, w, h, scheme)
-    if cols >= 88 and rows >= 28:
+    if cols >= 96 and rows >= 28:
+        gift_specs = [
+            (-trunk_hw - 16, 5, 2, 2),
+            (-trunk_hw - 9, 7, 3, 0),
+            (trunk_hw + 3, 7, 3, 1),
+            (trunk_hw + 12, 5, 2, 2),
+        ]
+    elif cols >= 78 and rows >= 24:
         gift_specs = [
             (-trunk_hw - 9, 7, 3, 0),
             (trunk_hw + 3, 5, 3, 1),
@@ -610,6 +716,8 @@ def _build_scene_cache(
         tinsel=tuple(tinsel_cells),
         lights=tuple(lights),
         ornaments=tuple(ornaments),
+        detailed_decor=tuple(detailed_decor),
+        icicles=tuple(icicles),
         trunk_cells=tuple(trunk_cells),
         snow_cells=tuple(snow_cells),
         gifts=tuple(gifts),
@@ -619,28 +727,84 @@ def _build_scene_cache(
     )
 
 
+def _draw_detailed_decor(surf: DiffSurface, d: _DetailedDecor, spec: _PaletteSpec, t: float) -> None:
+    """Draw multi-cell animated lighted decorations directly on pine boughs."""
+    x, y = d.x, d.y
+    col = spec.ornament_colors[d.color_idx]
+    gold = spec.star_ray
+    core = spec.star_core
+    pulse = 0.5 + 0.5 * math.sin(t * 3.4 + d.phase)
+    step = int(t * 4.0 + d.phase) % 4
+
+    if d.kind == "candle":
+        # Flickering clip-on tree candle: warm flame above, white wax column, brass clip
+        flame_ch = ("✦", "✧", "^", "*")[step]
+        flame_fg = lerp_rgb(gold, core, 0.45 + 0.55 * pulse)
+        surf.set_glyph(x, y - 1, flame_ch, flame_fg, 1)
+        if pulse > 0.65:
+            surf.set_glyph(x - 1, y - 1, "·", gold, 2)
+            surf.set_glyph(x + 1, y - 1, "·", gold, 2)
+        surf.set_glyph(x, y, "│", (248, 250, 255), 1)
+        surf.set_glyph(x, y + 1, "╧", gold, 0)
+    elif d.kind == "bow":
+        # Velvet ribbon bow tied on bough with shimmering gold knot
+        knot_ch = "✦" if pulse > 0.72 else "⋈"
+        knot_fg = core if pulse > 0.72 else gold
+        surf.set_glyph(x - 1, y, "╭", col, 1 if pulse > 0.5 else 0)
+        surf.set_glyph(x, y, knot_ch, knot_fg, 1)
+        surf.set_glyph(x + 1, y, "╮", col, 1 if pulse > 0.5 else 0)
+        surf.set_glyph(x - 1, y + 1, "╱", scale_rgb(col, 0.82), 0)
+        surf.set_glyph(x + 1, y + 1, "╲", scale_rgb(col, 0.82), 0)
+    elif d.kind == "bauble":
+        # Hanging glossy glass ornament with brass cap & specular highlight
+        hi = add_rgb(col, (255, 255, 255), 0.35 + 0.35 * pulse)
+        surf.set_glyph(x, y - 1, "┬", gold, 1)
+        surf.set_glyph(x - 1, y, "(", scale_rgb(col, 0.88), 0)
+        surf.set_glyph(x, y, "✧" if pulse > 0.76 else "◉", hi if pulse > 0.76 else col, 1)
+        surf.set_glyph(x + 1, y, ")", scale_rgb(col, 0.88), 0)
+    elif d.kind == "bell":
+        # Golden brass jingle bell with swinging clapper & chime glint
+        clapper_dx = (-1, 0, 1, 0)[step]
+        surf.set_glyph(x, y - 1, "∩", gold, 1)
+        surf.set_glyph(x - 1, y, "/", gold, 0)
+        surf.set_glyph(x, y, "▓", lerp_rgb(gold, core, 0.35 + 0.45 * pulse), 1)
+        surf.set_glyph(x + 1, y, "\\", gold, 0)
+        surf.set_glyph(x + clapper_dx, y + 1, "o", core, 1)
+    elif d.kind == "cane":
+        # Striped peppermint candy cane with scrolling red/white stripes
+        red_top = (step & 1) == 0
+        c_a = (242, 62, 72) if red_top else (246, 250, 255)
+        c_b = (246, 250, 255) if red_top else (242, 62, 72)
+        surf.set_glyph(x, y - 1, "╭", c_a, 1)
+        surf.set_glyph(x + 1, y - 1, "╮", c_b, 1)
+        surf.set_glyph(x, y, "▓", c_b, 1 if not red_top else 0)
+        surf.set_glyph(x, y + 1, "▒", c_a, 1 if red_top else 0)
+
+
 def _draw_gift(surf: DiffSurface, gift: _GiftBox, spec: _PaletteSpec, t: float) -> None:
     box_fg, ribbon_fg = spec.gift_schemes[gift.scheme_idx]
     x, y, w, h = gift.x, gift.y, gift.w, gift.h
     mid_x = x + w // 2
-    ribbon_shimmer = 0.5 + 0.5 * math.sin(t * 2.4 + gift.phase)
+    ribbon_shimmer = 0.5 + 0.5 * math.sin(t * 2.8 + gift.phase)
     bow_attrs = 1 if ribbon_shimmer > 0.4 else 0
+    glint = int(t * 3.5 + gift.phase) & 3
 
-    # Ribbon bow tucked cleanly above the lid
+    # Plush ribbon bow tucked cleanly above the lid with twinkle
     if y - 1 >= 0:
-        surf.set_glyph(mid_x - 1, y - 1, "╲" if w >= 7 else "\\", ribbon_fg, bow_attrs)
-        surf.set_glyph(mid_x, y - 1, "✦" if ribbon_shimmer > 0.65 else "v", ribbon_fg, 1)
-        surf.set_glyph(mid_x + 1, y - 1, "╱" if w >= 7 else "/", ribbon_fg, bow_attrs)
+        surf.set_glyph(mid_x - 1, y - 1, "╭", ribbon_fg, bow_attrs)
+        surf.set_glyph(mid_x, y - 1, "✦" if ribbon_shimmer > 0.68 else "⋈", spec.star_core if ribbon_shimmer > 0.68 else ribbon_fg, 1)
+        surf.set_glyph(mid_x + 1, y - 1, "╮", ribbon_fg, bow_attrs)
 
-    # Crisp box-drawn gift body with central vertical ribbon junction
+    # Crisp box-drawn gift body with central ribbon cross
     surf.draw_box(x, y, w, h, fg=box_fg, bg=None, attrs=0, style="single", fill=False)
-    surf.set_glyph(mid_x, y, "┬", ribbon_fg, 1)
-    surf.set_glyph(mid_x, y + h - 1, "┴", ribbon_fg, 1)
+    surf.set_glyph(mid_x, y, "╦", ribbon_fg, 1)
+    surf.set_glyph(mid_x, y + h - 1, "╩", ribbon_fg, 1)
     for ry in range(y + 1, y + h - 1):
-        surf.set_glyph(mid_x, ry, "│", ribbon_fg, 1)
+        surf.set_glyph(mid_x, ry, "✦" if (glint == 0 and ry == y + h // 2) else "║", spec.star_core if (glint == 0 and ry == y + h // 2) else ribbon_fg, 1)
         for rx in range(x + 1, x + w - 1):
             if rx != mid_x:
-                surf.set_glyph(rx, ry, "░", scale_rgb(box_fg, 0.72), 2)
+                pat = "▒" if ((rx + ry + glint) % 3 == 0) else "░"
+                surf.set_glyph(rx, ry, pat, scale_rgb(box_fg, 0.76), 2)
 
 
 def _draw_star_topper(surf: DiffSurface, cx: int, sy: int, spec: _PaletteSpec, t: float) -> None:
@@ -727,22 +891,37 @@ def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float,
                     surf.set_glyph(hx, ty, tr_ch, trail_fg, 2)
 
         # Layer 3: Multi-tiered pine foliage with subtle wind shimmer on outer tips
-        # Compute fairy-light halo illumination map first for crisp additive needle glow
+        # Compute fairy-light + candle/bauble halo illumination map for lush additive needle glow
         halo_glow: dict[tuple[int, int], tuple[RGB, float]] = {}
         active_lights: list[tuple[_FairyLight, float, RGB]] = []
         for lt in cache.lights:
+            # Blend independent twinkle with a gentle top-to-bottom chasing light wave
             tw = 0.5 + 0.5 * math.sin(t * lt.freq + lt.phase)
-            # Crisp sparkle curve so lights breathe brightly and rest softly
-            power = tw * tw * (0.35 + 0.65 * tw)
+            chase = 0.5 + 0.5 * math.sin(lt.y * 0.45 - t * 3.1 + lt.x * 0.12)
+            comb = 0.62 * tw + 0.38 * chase
+            power = comb * comb * (0.35 + 0.65 * comb)
             base_c = spec.light_colors[lt.color_idx]
             active_lights.append((lt, power, base_c))
-            if power > 0.48:
-                halo_str = (power - 0.48) * 1.15
+            if power > 0.44:
+                halo_str = (power - 0.44) * 1.25
                 for hx, hy, dsq in lt.halo_cells:
-                    falloff = halo_str * (0.62 if dsq <= 2 else 0.34)
+                    falloff = halo_str * (0.65 if dsq <= 2 else 0.36)
                     prev = halo_glow.get((hx, hy))
                     if prev is None or falloff > prev[1]:
                         halo_glow[(hx, hy)] = (base_c, falloff)
+
+        # Warm candle & lit ornament halos cast onto surrounding pine needles
+        for d in cache.detailed_decor:
+            if not d.halo_cells:
+                continue
+            dp = 0.5 + 0.5 * math.sin(t * 3.4 + d.phase)
+            dcol = spec.star_ray if d.kind in ("candle", "bell") else spec.ornament_colors[d.color_idx]
+            dstr = (0.55 + 0.45 * dp) if d.kind == "candle" else (0.30 + 0.35 * dp)
+            for hx, hy, dsq in d.halo_cells:
+                falloff = dstr * (0.58 if dsq <= 2 else (0.34 if dsq <= 4 else 0.20))
+                prev = halo_glow.get((hx, hy))
+                if prev is None or falloff > prev[1]:
+                    halo_glow[(hx, hy)] = (dcol, falloff)
 
         for nc in cache.needles:
             ch = nc.glyph
@@ -767,10 +946,15 @@ def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float,
 
             surf.set_glyph(nc.x, nc.y, ch, fg, attrs)
 
-        # Layer 4: Shimmering Matrix-like diagonal tinsel garlands
-        for tc in cache.tinsel:
+        # Layer 4: Shimmering diagonal tinsel & glowing beaded garlands
+        for idx_tc, tc in enumerate(cache.tinsel):
             wave = 0.5 + 0.5 * math.sin(tc.u * 8.5 - t * 3.8 + tc.garland_idx * 2.1)
             fg = tinsel_lut[int(clamp(wave) * tinsel_max)]
+            if idx_tc % 5 == 0 and wave > 0.62:
+                # Glowing pearl/fairy bead woven along the tinsel strand
+                bead_c = spec.light_colors[(idx_tc // 5 + tc.garland_idx) % len(spec.light_colors)]
+                surf.set_glyph(tc.x, tc.y, "●" if wave < 0.85 else "✦", lerp_rgb(bead_c, spec.star_core, 0.35), 1)
+                continue
             if wave > 0.88:
                 ch = "✦"
                 attrs = 1
@@ -785,33 +969,48 @@ def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float,
                 attrs = 2
             surf.set_glyph(tc.x, tc.y, ch, fg, attrs)
 
-        # Layer 5: Miniature glossy ornaments & bold twinkling fairy lights
+        # Layer 5: Glossy ornaments, multi-cell lighted decorations, fairy lights & bough icicles
         for orn in cache.ornaments:
-            glint = 0.5 + 0.5 * math.sin(t * 1.9 + orn.phase)
+            glint = 0.5 + 0.5 * math.sin(t * 2.1 + orn.phase)
             col = spec.ornament_colors[orn.color_idx]
-            if glint > 0.90:
-                surf.set_glyph(orn.x, orn.y, "◎", add_rgb(col, (255, 255, 255), 0.35), 1)
+            if glint > 0.88:
+                surf.set_glyph(orn.x, orn.y, "✦" if (orn.x & 1) == 0 else "◎", add_rgb(col, (255, 255, 255), 0.42), 1)
             else:
-                surf.set_glyph(orn.x, orn.y, orn.glyph, col, 1 if glint > 0.55 else 0)
+                surf.set_glyph(orn.x, orn.y, orn.glyph, col, 1 if glint > 0.52 else 0)
+
+        for d in cache.detailed_decor:
+            _draw_detailed_decor(surf, d, spec, t)
 
         for lt, power, base_c in active_lights:
-            if power > 0.78:
-                ch = "✦" if (lt.x + lt.y) % 2 == 0 else "@"
-                fg = lerp_rgb(base_c, (255, 252, 236), 0.42)
+            if power > 0.76:
+                ch = "✦" if (lt.x + lt.y) % 2 == 0 else "●"
+                fg = lerp_rgb(base_c, (255, 252, 236), 0.45)
                 attrs = 1
-            elif power > 0.52:
+            elif power > 0.50:
                 ch = "*" if (lt.x % 2 == 0) else "O"
                 fg = base_c
                 attrs = 1
-            elif power > 0.25:
+            elif power > 0.24:
                 ch = "o"
-                fg = scale_rgb(base_c, 0.78)
+                fg = scale_rgb(base_c, 0.80)
                 attrs = 0
             else:
                 ch = "·"
-                fg = scale_rgb(base_c, 0.52)
+                fg = scale_rgb(base_c, 0.54)
                 attrs = 2
             surf.set_glyph(lt.x, lt.y, ch, fg, attrs)
+
+        # Glistening crystal icicles hanging off scalloped outer bough tips
+        for ic in cache.icicles:
+            sh = 0.5 + 0.5 * math.sin(t * 2.6 + ic.phase)
+            for d_i in range(ic.length):
+                iy = ic.y + d_i
+                is_tip = d_i == ic.length - 1
+                if is_tip and sh > 0.76:
+                    surf.set_glyph(ic.x, iy, "✧", snow_lut[snow_max], 1)
+                else:
+                    ch = "╷" if is_tip else "│"
+                    surf.set_glyph(ic.x, iy, ch, snow_lut[int(snow_max * (0.65 + 0.35 * sh))], 0 if sh > 0.55 else 2)
 
         # Layer 6: Trunk, curved snowdrift, wrapped gifts, and 8-ray star topper
         for cell in cache.trunk_cells:
