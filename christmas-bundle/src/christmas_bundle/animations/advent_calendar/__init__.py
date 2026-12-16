@@ -6,7 +6,6 @@ import math
 from typing import Callable
 
 from christmas_bundle.engine import (
-    SHADE_BLOCKS,
     SPARKLE_GLYPHS,
     DiffSurface,
     build_oklab_lut,
@@ -16,15 +15,13 @@ from christmas_bundle.engine import (
     hash2d,
     lerp_rgb,
     run_standalone,
-    scale_rgb,
-    smoothstep,
 )
 
 SLUG = "advent"
 TITLE = "Visual Advent Calendar Reveal"
 DESCRIPTION = (
-    "Heirloom ANSI box-drawn 24-door Advent cabinet with perspective-hinged "
-    "reveals, candlelit OKLab glow, Matrix snow, and 24 animated holiday icons."
+    "Heirloom Alpine chalet 24-door Advent cabinet with snow-capped gable roof, "
+    "chimney smoke, twinkling pine garland, perspective-hinged doors, and 24 animated icons."
 )
 MODALITY = "ANSI Character Art + Shaded Blocks"
 PALETTES = ("heirloom", "nordic", "evergreen")
@@ -35,8 +32,8 @@ RGB = tuple[int, int, int]
 _OPEN_START = 0.25
 _DOOR_STAGGER = 0.80
 _DOOR_SWING_DUR = 0.65
-_SPARKLE_DUR = 0.88
-_HOLD_END = _OPEN_START + 23 * _DOOR_STAGGER + _DOOR_SWING_DUR + 4.00
+_SPARKLE_DUR = 0.92
+_HOLD_END = _OPEN_START + 23 * _DOOR_STAGGER + _DOOR_SWING_DUR + 4.20
 _CLOSE_START = _HOLD_END
 _CLOSE_STAGGER = 0.055
 _CLOSE_DUR = 0.45
@@ -45,54 +42,66 @@ _CYCLE_DUR = _CLOSE_START + 23 * _CLOSE_STAGGER + _CLOSE_DUR + 0.65
 # Semantic color palette shared across all 24 miniature holiday icons
 _ICON_COLORS: dict[str, RGB] = {
     "Y": (255, 246, 178),  # Starlight buttercream
-    "G": (255, 204, 68),   # Warm heirloom gold
-    "A": (255, 146, 42),   # Candlelight amber
-    "R": (232, 54, 62),    # Holly crimson
-    "P": (255, 136, 152),  # Berry / velvet highlight
-    "E": (64, 194, 98),    # Evergreen pine
-    "C": (132, 232, 255),  # Ice cyan
+    "G": (255, 206, 74),   # Warm heirloom gold
+    "A": (255, 148, 46),   # Candlelight amber
+    "R": (236, 58, 68),    # Holly crimson
+    "P": (255, 142, 160),  # Berry / velvet highlight
+    "E": (68, 202, 104),   # Evergreen pine
+    "C": (136, 236, 255),  # Ice cyan
     "W": (246, 250, 255),  # Crisp snow white
-    "B": (196, 132, 76),   # Cocoa / wood / gingerbread
-    "O": (238, 172, 78),   # Soft warm recess aura
+    "B": (202, 138, 82),   # Cocoa / wood / gingerbread
+    "O": (238, 176, 84),   # Soft warm recess aura
 }
 
 # Theme definitions for the 3 selectable palettes
 _THEMES: dict[str, dict[str, object]] = {
     "heirloom": {
-        "frame_stops": [(118, 66, 36), (192, 138, 58), (255, 224, 138)],
-        "trim_fg": (176, 122, 48),
-        "crest_fg": (255, 222, 132),
-        "sub_fg": (198, 156, 108),
-        "door_stops": [(112, 30, 36), (168, 46, 50), (228, 92, 82)],
-        "num_fg": (250, 224, 154),
-        "num_hi": (255, 246, 206),
-        "glow_stops": [(96, 38, 12), (206, 108, 28), (255, 186, 72), (255, 242, 188)],
-        "snow_stops": [(72, 98, 142), (144, 182, 226), (218, 238, 255), (250, 252, 255)],
-        "drift_fg": (156, 184, 218),
+        "frame_stops": [(118, 66, 36), (198, 142, 62), (255, 228, 144)],
+        "wood_fg": (142, 86, 46),
+        "trim_fg": (182, 128, 54),
+        "mullion_fg": (124, 78, 40),
+        "crest_fg": (255, 226, 138),
+        "sub_fg": (212, 170, 118),
+        "door_stops": [(116, 32, 38), (174, 48, 54), (236, 98, 88)],
+        "num_fg": (252, 228, 160),
+        "num_hi": (255, 248, 212),
+        "glow_stops": [(98, 40, 14), (212, 114, 32), (255, 192, 78), (255, 244, 194)],
+        "pine_stops": [(28, 84, 48), (52, 150, 82), (108, 212, 128)],
+        "snow_stops": [(76, 104, 148), (150, 188, 232), (222, 240, 255), (250, 252, 255)],
+        "drift_fg": (170, 198, 230),
+        "fairy_colors": [(255, 232, 120), (242, 72, 82), (122, 228, 255), (255, 168, 64)],
     },
     "nordic": {
-        "frame_stops": [(76, 114, 162), (148, 190, 232), (232, 246, 255)],
-        "trim_fg": (122, 162, 208),
-        "crest_fg": (232, 244, 255),
-        "sub_fg": (152, 186, 222),
-        "door_stops": [(46, 82, 138), (74, 122, 192), (132, 182, 238)],
-        "num_fg": (228, 242, 255),
-        "num_hi": (255, 244, 196),
-        "glow_stops": [(94, 52, 16), (208, 132, 42), (255, 202, 96), (255, 246, 208)],
-        "snow_stops": [(52, 118, 152), (114, 204, 236), (198, 244, 255), (248, 252, 255)],
-        "drift_fg": (164, 212, 242),
+        "frame_stops": [(78, 116, 166), (152, 194, 236), (234, 248, 255)],
+        "wood_fg": (94, 128, 174),
+        "trim_fg": (128, 168, 214),
+        "mullion_fg": (76, 108, 152),
+        "crest_fg": (236, 246, 255),
+        "sub_fg": (162, 196, 232),
+        "door_stops": [(48, 86, 144), (78, 128, 198), (138, 188, 244)],
+        "num_fg": (232, 244, 255),
+        "num_hi": (255, 246, 200),
+        "glow_stops": [(94, 54, 18), (212, 136, 46), (255, 206, 102), (255, 248, 214)],
+        "pine_stops": [(38, 96, 104), (72, 158, 168), (144, 222, 232)],
+        "snow_stops": [(56, 122, 158), (120, 208, 240), (204, 246, 255), (248, 252, 255)],
+        "drift_fg": (174, 220, 246),
+        "fairy_colors": [(255, 242, 180), (134, 226, 255), (236, 246, 255), (255, 188, 118)],
     },
     "evergreen": {
-        "frame_stops": [(118, 68, 36), (198, 128, 58), (255, 212, 128)],
-        "trim_fg": (154, 112, 62),
-        "crest_fg": (255, 218, 134),
-        "sub_fg": (158, 198, 166),
-        "door_stops": [(34, 92, 54), (54, 138, 80), (96, 194, 122)],
-        "num_fg": (248, 226, 152),
-        "num_hi": (255, 248, 204),
-        "glow_stops": [(102, 40, 14), (214, 118, 32), (255, 194, 78), (255, 244, 196)],
-        "snow_stops": [(62, 116, 102), (128, 198, 178), (206, 244, 230), (246, 255, 248)],
-        "drift_fg": (154, 204, 188),
+        "frame_stops": [(118, 68, 36), (202, 132, 62), (255, 216, 132)],
+        "wood_fg": (132, 82, 46),
+        "trim_fg": (158, 118, 66),
+        "mullion_fg": (96, 84, 52),
+        "crest_fg": (255, 222, 138),
+        "sub_fg": (164, 206, 174),
+        "door_stops": [(36, 96, 56), (58, 144, 84), (102, 202, 128)],
+        "num_fg": (250, 228, 156),
+        "num_hi": (255, 248, 208),
+        "glow_stops": [(104, 42, 16), (218, 122, 36), (255, 198, 82), (255, 246, 200)],
+        "pine_stops": [(26, 86, 46), (48, 156, 78), (112, 222, 128)],
+        "snow_stops": [(66, 120, 106), (134, 204, 184), (210, 246, 234), (248, 255, 250)],
+        "drift_fg": (164, 212, 196),
+        "fairy_colors": [(255, 226, 104), (236, 66, 74), (255, 246, 212), (255, 156, 58)],
     },
 }
 
@@ -104,17 +113,17 @@ _ICON_DEFS: tuple[
 ] = (
     (
         "star",
-        ("  \\ ✧ /  ", " ─  ★  ─ ", "  / | \\  "),
-        ("..G.Y.G..", ".G..Y..G.", "..G.G.G.."),
-        (" \\✦/  ", " ─★─  ", " /|\\  "),
+        ("  \\ ✧ /  ", " ─ ✦★✦ ─ ", "  / │ \\  "),
+        ("..G.Y.G..", ".G.YYY.G.", "..G.G.G.."),
+        (" \\✦/  ", " ─★─  ", " /│\\  "),
         (".GYG..", ".GYG..", ".GGG.."),
         "★",
         "Y",
     ),
     (
         "pine",
-        ("    ★    ", "   /▲\\   ", "  /o▓*\\  "),
-        ("....Y....", "...EEE...", "..EREYR.."),
+        ("    ★    ", "  /o▲*\\  ", " /•▓o▓*\\ "),
+        ("....Y....", "..EREYR..", ".ECEGYRE."),
         ("  ★   ", " /▲\\  ", "/o▓*\\ "),
         ("..Y...", ".EEE..", "EREYR."),
         "▲",
@@ -122,8 +131,8 @@ _ICON_DEFS: tuple[
     ),
     (
         "candle",
-        ("    ✧    ", "   ░▓░   ", "  ═▒█▒═  "),
-        ("....Y....", "...OAO...", "..GWWWG.."),
+        ("   ·✧·   ", "   ░▓░   ", " ═▒███▒═ "),
+        ("...OYO...", "...OAO...", ".GWWWWWG."),
         ("  ✧   ", " ░▓░  ", " ═█═  "),
         ("..Y...", ".OAO..", ".GWG.."),
         "i",
@@ -131,8 +140,8 @@ _ICON_DEFS: tuple[
     ),
     (
         "bell",
-        ("   _∩_   ", "  /▒▓▒\\  ", "    o    "),
-        ("...RGR...", "..GGYGG..", "....Y...."),
+        ("  ♪_∩_   ", "  /▒▓▒\\  ", "  ╰─o─╯  "),
+        ("..YRGR...", "..GGYGG..", "..GGYGG.."),
         (" _∩_  ", "/▒▓▒\\ ", "  o   "),
         (".RGR..", "GGYGG.", "..Y..."),
         "∩",
@@ -140,8 +149,8 @@ _ICON_DEFS: tuple[
     ),
     (
         "snowflake",
-        ("  \\ │ /  ", "  ─ ❄ ─  ", "  / │ \\  "),
-        ("..C.W.C..", "..C.W.C..", "..C.W.C.."),
+        (" ✧\\ │ /✧ ", " ── ❄ ── ", " ✧/ │ \\✧ "),
+        (".CC.W.CC.", ".CC.W.CC.", ".CC.W.CC."),
         (" \\│/  ", " ─❄─  ", " /│\\  "),
         (".CWC..", ".CWC..", ".CWC.."),
         "❄",
@@ -149,8 +158,8 @@ _ICON_DEFS: tuple[
     ),
     (
         "gift",
-        ("   ⋈_⋈   ", "  ┌─┼─┐  ", "  └─◫─┘  "),
-        ("...GYG...", "..RGYGR..", "..RGRGR.."),
+        ("  ╭⋈_⋈╮  ", "  ┌─┼─┐  ", "  └─◫─┘  "),
+        ("..GGYGG..", "..RGYGR..", "..RGRGR.."),
         ("  ⋈   ", "┌─┼─┐ ", "└─◫─┘ "),
         ("..G...", "RGYGR.", "RGRGR."),
         "◫",
@@ -158,8 +167,8 @@ _ICON_DEFS: tuple[
     ),
     (
         "cane",
-        ("   ╭▓╮   ", "   ▒ ╵   ", "   ▓     "),
-        ("...RWR...", "...W.R...", "...R....."),
+        ("   ╭▓╮   ", "  ·▒ ╵·  ", "   ▓▒    "),
+        ("...RWR...", "..CW.RC..", "...RW...."),
         (" ╭▓╮  ", " ▒ ╵  ", " ▓    "),
         (".RWR..", ".W.R..", ".R...."),
         "J",
@@ -167,8 +176,8 @@ _ICON_DEFS: tuple[
     ),
     (
         "holly",
-        ("  ♣ ● ♣  ", "  \\ • /  ", "   ~♣~   "),
-        ("..E.R.E..", "..E.P.E..", "...EEE..."),
+        ("  ♣ ● ♣  ", " ♣\\•●•/♣ ", "   ~♣~   "),
+        ("..E.R.E..", ".EEPRPEE.", "...EEE..."),
         (" ♣●♣  ", " \\•/  ", "  ♣   "),
         (".ERE..", ".EPE..", "..E..."),
         "♣",
@@ -176,8 +185,8 @@ _ICON_DEFS: tuple[
     ),
     (
         "snowman",
-        ("   _▲_   ", "  (°·°)  ", "  (░▓░)  "),
-        ("...RWR...", "..WWAWW..", "..WRWRW.."),
+        ("   _▲_   ", "  (°·°)  ", " ╰(░▓░)╯ "),
+        ("...RWR...", "..WWAWW..", ".BWRWRWB."),
         (" _▲_  ", "(°·°) ", "(░▓░) "),
         (".RWR..", "WWAWW.", "WRWRW."),
         "°",
@@ -185,8 +194,8 @@ _ICON_DEFS: tuple[
     ),
     (
         "moon",
-        ("  · ☾ ✦  ", "   (▒    ", "  ✧ ╰─·  "),
-        ("..C.Y.Y..", "...YG....", "..C.GGY.."),
+        ("  · ☾ ✦  ", "  ✧(▒ ·  ", "   ╰──✧  "),
+        ("..C.Y.Y..", "..CYG.C..", "...GGGY.."),
         (" ·☾✦  ", " (▒   ", " ✧╰·  "),
         (".CYY..", ".YG...", ".CGC.."),
         "☾",
@@ -194,8 +203,8 @@ _ICON_DEFS: tuple[
     ),
     (
         "lantern",
-        ("   ╭∩╮   ", "  │ ◈ │  ", "  ╰─═─╯  "),
-        ("...GGG...", "..G.Y.G..", "..GAAAG.."),
+        ("   ╭∩╮   ", "  │░◈░│  ", "  ╰═▓═╯  "),
+        ("...GGG...", "..GOYOG..", "..GAAAG.."),
         (" ╭∩╮  ", " │◈│  ", " ╰═╯  "),
         (".GGG..", ".GYG..", ".GAG.."),
         "◈",
@@ -203,8 +212,8 @@ _ICON_DEFS: tuple[
     ),
     (
         "stocking",
-        ("   ▓▓▓   ", "   ▒▒▒   ", "  ╰▓▓▓┘  "),
-        ("...WWW...", "...RRR...", "..RRRRR.."),
+        ("   ▓▓▓   ", "   ▒*▒   ", "  ╰▓▓▓┘  "),
+        ("...WWW...", "...RYR...", "..RRRRR.."),
         (" ▓▓▓  ", " ▒▒   ", "╰▓▓┘  "),
         (".WWW..", ".RR...", "RRRR.."),
         "┘",
@@ -212,8 +221,8 @@ _ICON_DEFS: tuple[
     ),
     (
         "wreath",
-        ("  ╭♣◎♣╮  ", "  │• •│  ", "  ╰─⋈─╯  "),
-        ("..EEYEE..", "..EP.PE..", "..EGRGE.."),
+        ("  ╭♣◎♣╮  ", "  │• •│  ", "  ╰♣⋈♣╯  "),
+        ("..EEYEE..", "..EP.PE..", "..EEREE.."),
         ("╭♣◎♣╮ ", "│• •│ ", "╰─⋈─╯ "),
         ("EEYEE.", "EP.PE.", "EGRGE."),
         "◎",
@@ -221,8 +230,8 @@ _ICON_DEFS: tuple[
     ),
     (
         "comet",
-        (" ···══✦  ", "  ··──☄  ", "    ·✧   "),
-        (".CCCGGY..", "..CCGGY..", "....CY..."),
+        (" ···══✦  ", "  ··──☄✧ ", "    ·✧   "),
+        (".CCCGGY..", "..CCGGYY.", "....CY..."),
         (" ·═✦  ", " ·─☄  ", "  ·✧  "),
         (".CGY..", ".CGY..", "..CY.."),
         "☄",
@@ -230,8 +239,8 @@ _ICON_DEFS: tuple[
     ),
     (
         "mug",
-        ("  ~  ∿   ", "  │▓▓├─╮ ", "  ╰──┴─╯ "),
-        ("..W..W...", "..RBBBRR.", "..RRRRRR."),
+        ("  ~ ∿ ~  ", "  │▓▓├─╮ ", "  ╰══┴─╯ "),
+        ("..W.W.W..", "..RBBBRR.", "..RGRRRR."),
         (" ~ ∿  ", "│▓├─╮ ", "╰─┴─╯ "),
         (".W.W..", "RBBBR.", "RRRRR."),
         "⊔",
@@ -239,8 +248,8 @@ _ICON_DEFS: tuple[
     ),
     (
         "bauble",
-        ("   ╭╨╮   ", "  (✧◉▒)  ", "   ╰─╯   "),
-        ("...GYG...", "..RYPRP..", "...RRR..."),
+        ("   ╭╨╮   ", "  (✧◉▒)  ", "  ·╰─╯·  "),
+        ("...GYG...", "..RYPRP..", "..CRRRG.."),
         ("  ╨   ", "(✧◉▒) ", " ╰─╯  "),
         ("..G...", "RYPRP.", ".RRR.."),
         "◉",
@@ -275,8 +284,8 @@ _ICON_DEFS: tuple[
     ),
     (
         "house",
-        ("   /▲\\   ", "  /─⌂─\\  ", "  │▒█▒│  "),
-        ("...RRR...", "..RRYRR..", "..BGYGB.."),
+        ("   /▲\\~  ", "  /─⌂─\\  ", "  │▒█▒│  "),
+        ("...RRRW..", "..RRYRR..", "..BGYGB.."),
         (" /▲\\  ", "/─⌂─\\ ", "│▒█▒│ "),
         (".RRR..", "RRYRR.", "BGYGB."),
         "⌂",
@@ -293,8 +302,8 @@ _ICON_DEFS: tuple[
     ),
     (
         "crystal",
-        ("   /◆\\   ", "  < ❖ >  ", "   \\◆/   "),
-        ("...CCC...", "..C.W.C..", "...CCC..."),
+        ("  ·/◆\\·  ", "  < ❖ >  ", "  ·\\◆/·  "),
+        ("..CCCCW..", "..C.W.C..", "..WCCCC.."),
         (" /◆\\  ", " <❖>  ", " \\◆/  "),
         (".CCC..", ".CWC..", ".CCC.."),
         "❖",
@@ -302,8 +311,8 @@ _ICON_DEFS: tuple[
     ),
     (
         "bow",
-        ("  ╭─●─╮  ", "  ╰─⋈─╯  ", "   / \\   "),
-        ("..RRPRR..", "..RRGRR..", "...R.R..."),
+        ("  ╭─●─╮  ", "  ╰─⋈─╯  ", "  / · \\  "),
+        ("..RRPRR..", "..RRGRR..", "..R.Y.R.."),
         ("╭─●─╮ ", "╰─⋈─╯ ", " / \\  "),
         ("RRPRR.", "RRGRR.", ".R.R.."),
         "⋈",
@@ -320,16 +329,18 @@ _ICON_DEFS: tuple[
     ),
 )
 
-_SNOW_HEADS = ("❄", "*", "✦", "✧")
+_SNOW_HEADS = ("*", "∗", "✦", "✧", "·")
 _SPARK_BURST_GLYPHS = ("✦", "✧", "+", "·")
 
 
 def _build_layout(cols: int, rows: int) -> dict[str, int]:
-    """Compute responsive cabinet and 6x4 door geometry for the current viewport."""
-    if cols >= 92 and rows >= 30:
-        door_w, door_h, gap_x, gap_y, pad_x, pad_y, mode = 11, 5, 1, 1, 3, 2, 2
+    """Compute responsive chalet cabinet and 6x4 door geometry for the current viewport."""
+    if cols >= 106 and rows >= 34:
+        door_w, door_h, gap_x, gap_y, pad_x, pad_y, mode = 14, 6, 1, 1, 3, 2, 3
+    elif cols >= 92 and rows >= 30:
+        door_w, door_h, gap_x, gap_y, pad_x, pad_y, mode = 12, 5, 1, 1, 3, 2, 2
     elif cols >= 66 and rows >= 22:
-        door_w, door_h, gap_x, gap_y, pad_x, pad_y, mode = 8, 3, 1, 1, 2, 1, 1
+        door_w, door_h, gap_x, gap_y, pad_x, pad_y, mode = 9, 4, 1, 1, 2, 1, 1
     elif cols >= 42 and rows >= 16:
         door_w, door_h, gap_x, gap_y, pad_x, pad_y, mode = 6, 3, 0, 0, 1, 1, 1
     else:
@@ -340,11 +351,30 @@ def _build_layout(cols: int, rows: int) -> dict[str, int]:
     cab_w = 6 * door_w + 5 * gap_x + 2 * pad_x
     cab_h = 4 * door_h + 3 * gap_y + 2 * pad_y
     cab_x = max(0, (cols - cab_w) // 2)
-    # Leave room at top for header crest (1-2 rows) and snow drift below
-    top_space = rows - cab_h
-    cab_y = max(1 if rows >= 18 else 0, (top_space // 2) + (1 if top_space >= 5 else 0))
-    if cab_y + cab_h >= rows and rows > cab_h:
-        cab_y = rows - cab_h - 1
+
+    # Reserve roof headroom for the snow-capped chalet gable (purely visual, no title text)
+    extra_h = rows - cab_h
+    if extra_h >= 7:
+        roof_h = 4
+        bottom_h = 3
+        cab_y = max(roof_h, (rows - cab_h - roof_h - bottom_h) // 2 + roof_h)
+    elif extra_h >= 4:
+        roof_h = 2
+        bottom_h = 2
+        cab_y = max(roof_h, (rows - cab_h - roof_h - bottom_h) // 2 + roof_h)
+    elif extra_h >= 2:
+        roof_h = 1
+        bottom_h = 1
+        cab_y = max(1, (extra_h // 2) + 1)
+    else:
+        roof_h = 0
+        bottom_h = 0
+        cab_y = max(0, extra_h // 2)
+
+    if cab_y + cab_h + bottom_h > rows and rows >= cab_h + bottom_h:
+        cab_y = max(roof_h, rows - cab_h - bottom_h)
+    if cab_y + cab_h > rows and rows > cab_h:
+        cab_y = rows - cab_h
 
     return {
         "cols": cols,
@@ -359,6 +389,7 @@ def _build_layout(cols: int, rows: int) -> dict[str, int]:
         "cab_h": cab_h,
         "cab_x": cab_x,
         "cab_y": cab_y,
+        "roof_h": roof_h,
         "mode": mode,
     }
 
@@ -392,54 +423,69 @@ def _draw_animated_icon(
     t: float,
     reveal: float,
     glow_lut: list[RGB],
+    wood_fg: RGB,
 ) -> None:
-    """Render the glowing alcove and animated miniature holiday icon inside an open door."""
+    """Render the candlelit wooden niche and animated miniature holiday icon."""
     kind, l_glyphs, l_roles, c_glyphs, c_roles, tiny_g, tiny_r = _ICON_DEFS[idx]
     is_grand = idx == 23
     glow_max = len(glow_lut) - 1
 
     # Subtle pulsing warmth for the glowing recess
     pulse = 0.5 + 0.5 * math.sin(t * (3.0 if is_grand else 1.8) + idx * 0.7)
-    aura_idx = int(clamp(0.28 + 0.35 * pulse + (0.20 if is_grand else 0.0)) * glow_max)
+    aura_idx = int(clamp(0.28 + 0.34 * pulse + (0.22 if is_grand else 0.0)) * glow_max)
     aura_fg = glow_lut[aura_idx]
+    niche_fg = glow_lut[int(clamp(0.18 + 0.24 * pulse) * glow_max)]
     aura_attrs = 1 if (is_grand and pulse > 0.65) else (0 if pulse > 0.45 or is_grand else 2)
 
-    if mode == 2:
-        # 11x5 door: draw glowing ░/▒ alcove border on rows 0 & 4 and edge cols
-        for x in range(dx, dx + dw):
-            edge_ch = "▒" if (is_grand and ((x + int(t * 4)) & 1 == 0)) else "░"
-            if x == dx:
-                surf.set_glyph(x, dy, "╭" if is_grand else "░", fg=aura_fg, attrs=aura_attrs)
-                surf.set_glyph(x, dy + dh - 1, "╰" if is_grand else "░", fg=aura_fg, attrs=aura_attrs)
-            elif x == dx + dw - 1:
-                surf.set_glyph(x, dy, "╮" if is_grand else "░", fg=aura_fg, attrs=aura_attrs)
-                surf.set_glyph(x, dy + dh - 1, "╯" if is_grand else "░", fg=aura_fg, attrs=aura_attrs)
-            elif (x - dx) in (1, dw - 2) or is_grand:
-                surf.set_glyph(x, dy, edge_ch, fg=aura_fg, attrs=aura_attrs)
-                surf.set_glyph(x, dy + dh - 1, edge_ch, fg=aura_fg, attrs=aura_attrs)
-            elif is_grand or ((x - dx) == dw // 2):
-                spark = SPARKLE_GLYPHS[int(t * 4 + x) % len(SPARKLE_GLYPHS)] if is_grand else "·"
-                surf.set_glyph(x, dy, spark, fg=aura_fg, attrs=2)
-                surf.set_glyph(x, dy + dh - 1, spark, fg=aura_fg, attrs=2)
+    if mode >= 2:
+        # Large / XL carved recessed alcove with subtle arched top, warm glow, and tiny day badge
+        day_tag = f"{idx + 1:02d}"
+        surf.set_glyph(dx, dy, "╭", fg=aura_fg if is_grand else wood_fg, attrs=aura_attrs if is_grand else 2)
+        surf.set_glyph(dx + dw - 1, dy, "╮", fg=aura_fg if is_grand else wood_fg, attrs=aura_attrs if is_grand else 2)
+        surf.set_glyph(dx, dy + dh - 1, "╰", fg=aura_fg if is_grand else wood_fg, attrs=aura_attrs if is_grand else 2)
+        surf.set_glyph(dx + dw - 1, dy + dh - 1, "╯", fg=aura_fg if is_grand else wood_fg, attrs=aura_attrs if is_grand else 2)
+
+        for x in range(dx + 1, dx + dw - 1):
+            rel = x - dx
+            if is_grand:
+                top_ch = "✦" if ((x + int(t * 4)) % 3 == 0) else "═"
+                bot_ch = "✧" if ((x + int(t * 4)) % 3 == 1) else "═"
+                surf.set_glyph(x, dy, top_ch, fg=aura_fg, attrs=aura_attrs)
+                surf.set_glyph(x, dy + dh - 1, bot_ch, fg=aura_fg, attrs=aura_attrs)
+            else:
+                if rel in (1, 2):
+                    surf.set_glyph(x, dy, day_tag[rel - 1], fg=niche_fg, attrs=2)
+                elif rel == dw // 2:
+                    surf.set_glyph(x, dy, "·", fg=aura_fg, attrs=2)
+                else:
+                    surf.set_glyph(x, dy, "─", fg=wood_fg, attrs=2)
+                bot_ch = "░" if rel in (1, dw - 2) else ("·" if rel == dw // 2 else "─")
+                surf.set_glyph(x, dy + dh - 1, bot_ch, fg=aura_fg if bot_ch != "─" else wood_fg, attrs=2)
+
         for ry in range(dy + 1, dy + dh - 1):
-            surf.set_glyph(dx, ry, "▒" if is_grand else "░", fg=aura_fg, attrs=aura_attrs)
-            surf.set_glyph(dx + dw - 1, ry, "▒" if is_grand else "░", fg=aura_fg, attrs=aura_attrs)
-        ix, iy, iw, ih = dx + 1, dy + 1, 9, 3
+            is_mid = (ry - dy) in (dh // 2, dh // 2 - (1 if dh >= 6 else 0))
+            side_ch = "▒" if is_grand else ("░" if is_mid else "│")
+            side_fg = aura_fg if (is_grand or side_ch == "░") else wood_fg
+            surf.set_glyph(dx, ry, side_ch, fg=side_fg, attrs=aura_attrs if is_grand else 2)
+            surf.set_glyph(dx + dw - 1, ry, side_ch, fg=side_fg, attrs=aura_attrs if is_grand else 2)
+
+        ix = dx + (dw - 9) // 2
+        iy = dy + (dh - 3) // 2
+        iw, ih = 9, 3
         glyph_rows, role_rows = l_glyphs, l_roles
     elif mode == 1 and dh >= 3 and dw >= 8:
-        # 8x3 door: left/right ░ glow margins, 6x3 icon canvas in center
         for ry in range(dy, dy + dh):
-            ch = "▒" if is_grand and (ry == dy + 1) else "░"
+            ch = "▒" if is_grand and (ry == dy + dh // 2) else "░"
             surf.set_glyph(dx, ry, ch, fg=aura_fg, attrs=aura_attrs)
             surf.set_glyph(dx + dw - 1, ry, ch, fg=aura_fg, attrs=aura_attrs)
-        ix, iy, iw, ih = dx + 1, dy, 6, 3
+        ix = dx + (dw - 6) // 2
+        iy = dy + (dh - 3) // 2
+        iw, ih = 6, 3
         glyph_rows, role_rows = c_glyphs, c_roles
     elif dh >= 3 and dw >= 6:
-        # Tight 6x3 door: direct 6x3 icon canvas
         ix, iy, iw, ih = dx, dy, 6, 3
         glyph_rows, role_rows = c_glyphs, c_roles
     else:
-        # Micro fallback
         fg = _ICON_COLORS.get(tiny_r, (255, 224, 140))
         surf.set_glyph(dx + dw // 2, dy + dh // 2, tiny_g, fg=fg, attrs=1)
         return
@@ -447,7 +493,6 @@ def _draw_animated_icon(
     if reveal < 0.28:
         return
 
-    # Animated phase clocks (quantized cleanly so steady-state diff bytes stay compact)
     step4 = int(t * 4.5 + idx * 0.6) % 4
     step3 = int(t * 3.6 + idx * 0.8) % 3
     step2 = int(t * 2.5 + idx * 0.5) & 1
@@ -468,13 +513,13 @@ def _draw_animated_icon(
             # Per-icon subtle live animation
             if kind == "star":
                 if ch in ("✧", "✦"):
-                    ch = ("✦", "✧", "*", "+")[step4]
+                    ch = ("✦", "✧", "*", "+")[(step4 + rx) % 4]
                 elif ch == "★":
                     attrs = 1 if step2 == 0 else 0
             elif kind == "pine":
-                if ch in ("o", "*"):
+                if ch in ("o", "*", "•"):
                     palette_cycle = ("R", "C", "Y", "G")
-                    fg = _ICON_COLORS[palette_cycle[(step4 + rx) % 4]]
+                    fg = _ICON_COLORS[palette_cycle[(step4 + rx + ry) % 4]]
                     attrs = 1 if ((step4 + rx) & 1) == 0 else 0
                 elif ch == "★":
                     fg = _ICON_COLORS["Y" if step2 == 0 else "G"]
@@ -484,7 +529,7 @@ def _draw_animated_icon(
                     ch = ("✧", "✦", "^", "*")[step4]
                     fg = _ICON_COLORS["Y" if step2 == 0 else "A"]
                     attrs = 1
-                elif ch == "░":
+                elif ch in ("░", "·"):
                     attrs = 2 if step2 else 0
             elif kind == "bell":
                 if ry == 2 and ch == "o":
@@ -492,14 +537,17 @@ def _draw_animated_icon(
                     if shift != 0:
                         surf.set_glyph(ix + rx + shift, iy + ry, "o", fg=_ICON_COLORS["Y"], attrs=1)
                         continue
+                elif ch == "♪":
+                    fg = _ICON_COLORS["Y" if step2 == 0 else "G"]
+                    attrs = 1 if step2 == 0 else 2
             elif kind == "snowflake":
                 if ch == "❄":
                     ch = ("❄", "❅", "❆")[step3]
                     attrs = 1
-                elif ch in ("\\", "/", "│", "─"):
+                elif ch in ("\\", "/", "│", "─", "✧"):
                     attrs = 1 if ((step4 + rx + ry) & 1) == 0 else 0
             elif kind == "gift":
-                if ch == "⋈":
+                if ch in ("⋈", "╭", "╮"):
                     fg = _ICON_COLORS["Y" if step2 == 0 else "G"]
                     attrs = 1
             elif kind == "cane":
@@ -525,11 +573,14 @@ def _draw_animated_icon(
                     ch = ("◈", "❖", "✦")[step3]
                     fg = _ICON_COLORS["Y" if step2 == 0 else "A"]
                     attrs = 1
+                elif ch == "░":
+                    attrs = 2 if step2 else 0
             elif kind == "stocking":
                 if ry == 0:
                     attrs = 1
-                elif ry == 2 and rx == (iw // 2):
-                    attrs = 1 if step2 == 0 else 0
+                elif ch == "*":
+                    fg = _ICON_COLORS["Y" if step2 == 0 else "G"]
+                    attrs = 1
             elif kind == "wreath":
                 if ch in ("•", "◎"):
                     fg = _ICON_COLORS["Y" if ((step4 + rx) & 1) == 0 else "R"]
@@ -563,6 +614,9 @@ def _draw_animated_icon(
                 if ch == "█":
                     fg = _ICON_COLORS["Y" if step2 == 0 else "A"]
                     attrs = 1
+                elif ch == "~":
+                    ch = ("~", "∿", "·")[step3]
+                    attrs = 2
             elif kind == "sparkle":
                 if ch in ("✦", "✧", "+"):
                     ch = ("✦", "✧", "+", "*")[((step4 + rx + ry) % 4)]
@@ -604,11 +658,13 @@ def _draw_door(
     is_next: bool,
     door_lut: list[RGB],
     glow_lut: list[RGB],
+    wood_fg: RGB,
     num_fg: RGB,
     num_hi: RGB,
 ) -> None:
     """Draw a closed, shimmering, foreshortening-hinged, or open Advent door."""
     open_amt, age = _door_open_amount(idx, tc)
+    is_grand = idx == 23
     label = f"{idx + 1:02d}"
     door_mid = door_lut[len(door_lut) // 2]
     door_dark = door_lut[0]
@@ -619,30 +675,55 @@ def _draw_door(
     # Case 1: Fully closed door
     if open_amt <= 0.01:
         shimmer = 0.0
-        if is_next:
-            shimmer = 0.5 + 0.5 * math.sin(t * 5.2)
-        border_fg = lerp_rgb(door_mid, door_bright, 0.35 + 0.65 * shimmer) if is_next else door_mid
-        border_attrs = 1 if (is_next and shimmer > 0.55) else 0
-        surf.draw_box(dx, dy, dw, dh, fg=border_fg, bg=None, attrs=border_attrs, style="single")
+        if is_next or is_grand:
+            shimmer = 0.5 + 0.5 * math.sin(t * (5.2 if is_next else 2.6))
 
-        # Subtle corner filigree & number
+        if is_grand:
+            border_fg = lerp_rgb(glow_mid, glow_bright, 0.30 + 0.55 * shimmer)
+            border_attrs = 1 if shimmer > 0.45 else 0
+            box_style = "double"
+        else:
+            border_fg = lerp_rgb(door_mid, door_bright, 0.35 + 0.65 * shimmer) if is_next else door_mid
+            border_attrs = 1 if (is_next and shimmer > 0.55) else 0
+            box_style = "single"
+
+        surf.draw_box(dx, dy, dw, dh, fg=border_fg, bg=None, attrs=border_attrs, style=box_style)
+
+        # Left brass hinge pins on closed doors
+        if dh >= 5:
+            hinge_fg = num_hi if (is_next or is_grand) else wood_fg
+            hinge_ch = "╠" if is_grand else "╞"
+            surf.set_glyph(dx, dy + 1, hinge_ch, fg=hinge_fg, attrs=0 if (is_next or is_grand) else 2)
+            surf.set_glyph(dx, dy + dh - 2, hinge_ch, fg=hinge_fg, attrs=0 if (is_next or is_grand) else 2)
+
+        # Subtle carved inner panel & corner filigree
         if dh >= 5 and dw >= 10:
-            filigree = "✧" if (is_next and shimmer > 0.72) else "·"
-            fil_fg = num_hi if is_next else door_bright
-            surf.set_glyph(dx + 2, dy + 1, filigree, fg=fil_fg, attrs=2 if not is_next else 0)
-            surf.set_glyph(dx + dw - 3, dy + 1, filigree, fg=fil_fg, attrs=2 if not is_next else 0)
-            surf.set_glyph(dx + 2, dy + dh - 2, "░", fg=door_dark, attrs=2)
-            surf.set_glyph(dx + dw - 3, dy + dh - 2, "░", fg=door_dark, attrs=2)
+            filigree = "✦" if is_grand else ("✧" if (is_next and shimmer > 0.72) else "·")
+            fil_fg = num_hi if (is_next or is_grand) else door_bright
+            surf.set_glyph(dx + 2, dy + 1, filigree, fg=fil_fg, attrs=1 if is_grand else (0 if is_next else 2))
+            surf.set_glyph(dx + dw - 3, dy + 1, filigree, fg=fil_fg, attrs=1 if is_grand else (0 if is_next else 2))
+            surf.set_glyph(dx + 2, dy + dh - 2, "░", fg=door_dark if not is_grand else glow_mid, attrs=2)
+            surf.set_glyph(dx + dw - 3, dy + dh - 2, "░", fg=door_dark if not is_grand else glow_mid, attrs=2)
+            # Subtle center top/bottom embossed accent
+            mid_x = dx + dw // 2
+            surf.set_glyph(mid_x, dy + 1, "★" if is_grand else "─", fg=fil_fg, attrs=1 if is_grand else 2)
+            surf.set_glyph(mid_x, dy + dh - 2, "★" if is_grand else "─", fg=fil_fg, attrs=1 if is_grand else 2)
 
         num_x = dx + (dw - 2) // 2
         num_y = dy + dh // 2
-        n_fg = lerp_rgb(num_fg, num_hi, shimmer) if is_next else num_fg
-        surf.draw_text(num_x, num_y, label, fg=n_fg, bg=None, attrs=1 if is_next else 0)
+        n_fg = lerp_rgb(num_fg, num_hi, shimmer) if (is_next or is_grand) else num_fg
+        surf.draw_text(num_x, num_y, label, fg=n_fg, bg=None, attrs=1 if (is_next or is_grand) else 0)
 
         # Brass latch knob on right interior edge
         if dw >= 7 and dh >= 3:
-            knob = "✦" if (is_next and shimmer > 0.68) else "•"
-            surf.set_glyph(dx + dw - 2, num_y, knob, fg=num_hi if is_next else door_bright, attrs=1 if is_next else 2)
+            knob = "◈" if is_grand else ("✦" if (is_next and shimmer > 0.68) else "•")
+            surf.set_glyph(
+                dx + dw - 2,
+                num_y,
+                knob,
+                fg=num_hi if (is_next or is_grand) else door_bright,
+                attrs=1 if (is_next or is_grand) else 2,
+            )
         return
 
     # Case 2: Swinging open (perspective foreshortening around left hinge)
@@ -650,13 +731,10 @@ def _draw_door(
         cos_a = math.cos(open_amt * math.pi * 0.5)
         leaf_w = max(0, int(round(dw * cos_a)))
 
-        # Draw revealed glowing interior behind the swinging leaf
-        _draw_animated_icon(surf, idx, dx, dy, dw, dh, mode, t, open_amt, glow_lut)
+        _draw_animated_icon(surf, idx, dx, dy, dw, dh, mode, t, open_amt, glow_lut, wood_fg)
 
-        # Overlay foreshortened 3D swinging door leaf on the left [dx .. dx + leaf_w - 1]
         if leaf_w >= 4:
             surf.draw_box(dx, dy, leaf_w, dh, fg=door_bright, bg=None, attrs=0, style="single")
-            # Thick 3D vertical edge on right side of foreshortened leaf
             edge_ch = "▓" if leaf_w >= 6 else "▒"
             for ry in range(dy + 1, dy + dh - 1):
                 surf.set_glyph(dx + leaf_w - 1, ry, edge_ch, fg=door_bright, attrs=1)
@@ -676,9 +754,9 @@ def _draw_door(
                 surf.set_glyph(dx, ry, "▒", fg=door_bright, attrs=1)
     else:
         # Case 3: Fully open door
-        _draw_animated_icon(surf, idx, dx, dy, dw, dh, mode, t, 1.0, glow_lut)
+        _draw_animated_icon(surf, idx, dx, dy, dw, dh, mode, t, 1.0, glow_lut, wood_fg)
 
-    # Short ASCII sparkle burst around newly opened door perimeter
+    # Short golden sparkle burst around newly opened door perimeter
     if 0.18 <= age <= _SPARKLE_DUR:
         u = (age - 0.18) / (_SPARKLE_DUR - 0.18)
         fade = 1.0 - ease_out_cubic(u)
@@ -689,15 +767,229 @@ def _draw_door(
             rad = (0.45 + 0.75 * ease_out_cubic(u)) * max_r
             sp_fg = lerp_rgb(glow_mid, glow_bright, fade)
             sp_attrs = 1 if fade > 0.55 else (0 if fade > 0.28 else 2)
-            for k in range(6):
-                ang = k * (math.pi / 3.0) + idx * 0.45 + u * 0.7
+            for k in range(8):
+                ang = k * (math.pi / 4.0) + idx * 0.45 + u * 0.7
                 sx = int(round(cx + math.cos(ang) * rad))
                 sy = int(round(cy + math.sin(ang) * (rad * 0.55)))
-                # Keep burst just around the door perimeter / gap so neighboring icons stay clean
                 if dx - 1 <= sx <= dx + dw and dy - 1 <= sy <= dy + dh:
                     if not (dx + 1 <= sx <= dx + dw - 2 and dy + 1 <= sy <= dy + dh - 2):
                         g = _SPARK_BURST_GLYPHS[(k + int(u * 4)) % len(_SPARK_BURST_GLYPHS)]
                         surf.set_glyph(sx, sy, g, fg=sp_fg, attrs=sp_attrs)
+
+
+def _draw_chalet_roof(
+    surf: DiffSurface,
+    cab_x: int,
+    cab_y: int,
+    cab_w: int,
+    roof_h: int,
+    t: float,
+    frame_mid: RGB,
+    frame_hi: RGB,
+    wood_fg: RGB,
+    crest_fg: RGB,
+    snow_hi: RGB,
+    snow_mid: RGB,
+    pine_mid: RGB,
+    pine_hi: RGB,
+    fairy_colors: list[RGB],
+) -> None:
+    """Draw snow-capped Alpine chalet gable roof, chimney smoke, and twinkling pine garland."""
+    if roof_h <= 0 or cab_y < 1:
+        return
+
+    center_x = cab_x + cab_w // 2
+    twinkle = int(t * 3.0)
+
+    if roof_h >= 4 and cab_w >= 64:
+        # Purely visual snow-capped gable roof with apex star, rose-window filigree,
+        # smoking brick chimney, and twinkling evergreen pine garland (no title text)
+        eave_l = max(0, cab_x - 3)
+        eave_r = min(surf.cols - 1, cab_x + cab_w + 2)
+        apex_y = cab_y - 4
+
+        # Glowing Bethlehem star finial at apex
+        if apex_y >= 0:
+            star_l = "✦" if (twinkle & 1) == 0 else "✧"
+            star_r = "✧" if (twinkle & 1) == 0 else "✦"
+            finial = f"{star_l} ★ {star_r}"
+            surf.draw_text(center_x - len(finial) // 2, apex_y, finial, fg=crest_fg, bg=None, attrs=1)
+
+        # Sloped roof beams from apex down to eaves (rows apex_y+1 .. cab_y-1)
+        slope_rows = 3
+        half_span = (eave_r - eave_l) // 2
+        for step in range(1, slope_rows + 1):
+            ry = apex_y + step
+            if ry < 0 or ry >= cab_y:
+                continue
+            frac = step / slope_rows
+            dx_span = max(6, int(round(half_span * (0.34 + 0.66 * frac))))
+            lx = max(eave_l, center_x - dx_span)
+            rx = min(eave_r, center_x + dx_span)
+
+            # Snow-frosted outer slopes
+            surf.set_glyph(lx - 1, ry, "░", fg=snow_mid, attrs=2)
+            surf.set_glyph(lx, ry, "/", fg=snow_hi, attrs=1)
+            surf.set_glyph(lx + 1, ry, "/", fg=frame_mid, attrs=0)
+            surf.set_glyph(rx - 1, ry, "\\", fg=frame_mid, attrs=0)
+            surf.set_glyph(rx, ry, "\\", fg=snow_hi, attrs=1)
+            surf.set_glyph(rx + 1, ry, "░", fg=snow_mid, attrs=2)
+
+            if step == 1:
+                # Snow-draped timber ridge beneath apex star
+                for x in range(lx + 2, rx - 1):
+                    ch = "▓" if ((x + step) % 3 == 0) else "▒"
+                    surf.set_glyph(x, ry, ch, fg=snow_hi if ch == "▓" else snow_mid, attrs=0)
+            elif step == 2:
+                # Carved wooden trusswork & central glowing rosette medallion
+                for x in range(lx + 2, rx - 1):
+                    rel = x - lx
+                    if rel % 6 == 0:
+                        surf.set_glyph(x, ry, "◈", fg=frame_mid, attrs=0)
+                    elif rel % 3 == 0:
+                        surf.set_glyph(x, ry, "─", fg=wood_fg, attrs=2)
+                s_l = "✦" if (twinkle & 1) == 0 else "✧"
+                s_r = "✧" if (twinkle & 1) == 0 else "✦"
+                rosette = f"─── {s_l} ❖ {s_r} ───"
+                surf.draw_text(center_x - len(rosette) // 2, ry, rosette, fg=crest_fg, bg=None, attrs=1)
+            elif step == 3:
+                # Lush evergreen pine garland draped along the eave with twinkling fairy lights
+                for x in range(lx + 2, rx - 1):
+                    k = x - lx
+                    if k % 5 == 0:
+                        c_idx = (k // 5 + twinkle) % len(fairy_colors)
+                        lit = ((k // 5 + twinkle) & 1) == 0
+                        surf.set_glyph(x, ry, "●" if lit else "•", fg=fairy_colors[c_idx], attrs=1 if lit else 0)
+                    elif k % 5 == 2:
+                        surf.set_glyph(x, ry, "♣", fg=pine_hi, attrs=0)
+                    else:
+                        surf.set_glyph(x, ry, "~" if (k & 1) else "«", fg=pine_mid, attrs=2)
+
+        # Brick chimney seated cleanly on right roof slope + curling smoke wisps
+        chim_x = min(eave_r - 7, center_x + int(half_span * 0.64))
+        if apex_y >= 1:
+            surf.draw_text(chim_x, apex_y, "╔═╗", fg=snow_hi, bg=None, attrs=1)
+            surf.draw_text(chim_x, apex_y + 1, "║▓║", fg=wood_fg, bg=None, attrs=0)
+            for si in range(2):
+                sy = apex_y - 1 - si
+                if sy >= 0:
+                    drift = int(round(math.sin(t * 1.9 + si * 1.3) * 1.1))
+                    ch = ("~", "∿", "·")[(twinkle + si) % 3]
+                    surf.set_glyph(chim_x + 1 + drift, sy, ch, fg=snow_mid, attrs=2)
+    elif roof_h >= 2 and cab_w >= 44:
+        # Compact 2-row snow-dusted finial + twinkling pine garland (no title text)
+        ry_top = cab_y - 2
+        ry_bot = cab_y - 1
+        star_l = "✦" if (twinkle & 1) == 0 else "✧"
+        star_r = "✧" if (twinkle & 1) == 0 else "✦"
+        if ry_top >= 0:
+            finial = f"░/{star_l} ★ {star_r}\\░"
+            surf.draw_text(center_x - len(finial) // 2, ry_top, finial, fg=crest_fg, bg=None, attrs=1)
+        if ry_bot >= 0:
+            for x in range(cab_x + 1, cab_x + cab_w - 1):
+                k = x - cab_x
+                if k % 5 == 0:
+                    c_idx = (k // 5 + twinkle) % len(fairy_colors)
+                    surf.set_glyph(x, ry_bot, "●", fg=fairy_colors[c_idx], attrs=1)
+                elif k % 5 == 2:
+                    surf.set_glyph(x, ry_bot, "♣", fg=pine_hi, attrs=0)
+                else:
+                    surf.set_glyph(x, ry_bot, "~", fg=pine_mid, attrs=2)
+    else:
+        # Minimal 1-row twinkling pine garland fallback
+        for x in range(cab_x + 1, cab_x + cab_w - 1):
+            k = x - cab_x
+            if k % 5 == 0:
+                surf.set_glyph(x, cab_y - 1, "●", fg=fairy_colors[(k // 5 + twinkle) % len(fairy_colors)], attrs=1)
+            elif k % 5 == 2:
+                surf.set_glyph(x, cab_y - 1, "♣", fg=pine_hi, attrs=0)
+            else:
+                surf.set_glyph(x, cab_y - 1, "~", fg=pine_mid, attrs=2)
+
+
+def _draw_side_scenery(
+    surf: DiffSurface,
+    cab_x: int,
+    cab_y: int,
+    cab_w: int,
+    cab_h: int,
+    t: float,
+    frame_mid: RGB,
+    wood_fg: RGB,
+    glow_lut: list[RGB],
+    pine_mid: RGB,
+    pine_hi: RGB,
+    snow_hi: RGB,
+    fairy_colors: list[RGB],
+) -> None:
+    """Draw flanking warm chalet lanterns and snow-dusted miniature pines when margin allows."""
+    cols, rows = surf.cols, surf.rows
+    cab_x1 = cab_x + cab_w - 1
+    cab_y1 = cab_y + cab_h - 1
+    glow_max = len(glow_lut) - 1
+    tw = int(t * 3.0)
+
+    # Warm hanging wall lanterns bolted to upper-left & upper-right cabinet walls
+    if cab_x >= 6 and cab_x1 + 6 < cols and cab_h >= 12:
+        lan_y = cab_y + 3
+        pulse = 0.5 + 0.5 * math.sin(t * 3.4)
+        flame_fg = glow_lut[int(clamp(0.65 + 0.35 * pulse) * glow_max)]
+        halo_fg = glow_lut[int(clamp(0.25 + 0.30 * pulse) * glow_max)]
+
+        # Left bracket lantern
+        lx = cab_x - 3
+        surf.draw_text(lx, lan_y, "╭─═", fg=frame_mid, bg=None, attrs=0)
+        surf.set_glyph(lx, lan_y + 1, "◈", fg=flame_fg, attrs=1)
+        surf.set_glyph(lx - 1, lan_y + 1, "░", fg=halo_fg, attrs=2)
+        surf.set_glyph(lx + 1, lan_y + 1, "░", fg=halo_fg, attrs=2)
+        surf.set_glyph(lx, lan_y + 2, "┴", fg=frame_mid, attrs=0)
+
+        # Right bracket lantern
+        rx = cab_x1 + 3
+        surf.draw_text(cab_x1 + 1, lan_y, "═─╮", fg=frame_mid, bg=None, attrs=0)
+        surf.set_glyph(rx, lan_y + 1, "◈", fg=flame_fg, attrs=1)
+        surf.set_glyph(rx - 1, lan_y + 1, "░", fg=halo_fg, attrs=2)
+        surf.set_glyph(rx + 1, lan_y + 1, "░", fg=halo_fg, attrs=2)
+        surf.set_glyph(rx, lan_y + 2, "┴", fg=frame_mid, attrs=0)
+
+    # Miniature snow-dusted evergreen pines standing in the snow beside the cabinet base
+    if cab_x >= 11 and cab_x1 + 11 < cols and cab_y1 < rows:
+        tree_rows = (
+            "   ★   ",
+            "  /▲\\  ",
+            " /o▓*\\ ",
+            "/•▓▓▓o\\",
+            "  ░║░  ",
+        )
+        base_y = cab_y1 - 4
+        for side_idx, tx in enumerate((cab_x - 9, cab_x1 + 3)):
+            if base_y < 1 or base_y + len(tree_rows) > rows:
+                continue
+            for r_i, line in enumerate(tree_rows):
+                gy = base_y + r_i
+                for c_i, ch in enumerate(line):
+                    if ch == " ":
+                        continue
+                    gx = tx + c_i
+                    if ch == "★":
+                        fg = glow_lut[glow_max]
+                        attrs = 1
+                    elif ch in ("o", "*", "•"):
+                        fg = fairy_colors[(c_i + r_i + tw + side_idx) % len(fairy_colors)]
+                        attrs = 1 if ((tw + c_i + side_idx) & 1) == 0 else 0
+                    elif ch == "║":
+                        fg = wood_fg
+                        attrs = 0
+                    elif ch == "░":
+                        fg = snow_hi
+                        attrs = 2
+                    elif ch in ("/", "\\") and r_i in (1, 2):
+                        fg = snow_hi if ((c_i + r_i) & 1) == 0 else pine_hi
+                        attrs = 0
+                    else:
+                        fg = pine_hi if r_i <= 2 else pine_mid
+                        attrs = 0
+                    surf.set_glyph(gx, gy, ch, fg=fg, attrs=attrs)
 
 
 def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float, float], None]:
@@ -707,20 +999,38 @@ def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float,
     frame_lut = build_oklab_lut(theme["frame_stops"], size=48)  # type: ignore[arg-type]
     door_lut = build_oklab_lut(theme["door_stops"], size=48)    # type: ignore[arg-type]
     glow_lut = build_oklab_lut(theme["glow_stops"], size=48)    # type: ignore[arg-type]
+    pine_lut = build_oklab_lut(theme["pine_stops"], size=32)    # type: ignore[arg-type]
     snow_lut = build_oklab_lut(theme["snow_stops"], size=48)    # type: ignore[arg-type]
 
-    trim_fg: RGB = theme["trim_fg"]    # type: ignore[assignment]
-    crest_fg: RGB = theme["crest_fg"]  # type: ignore[assignment]
-    sub_fg: RGB = theme["sub_fg"]      # type: ignore[assignment]
-    num_fg: RGB = theme["num_fg"]      # type: ignore[assignment]
-    num_hi: RGB = theme["num_hi"]      # type: ignore[assignment]
-    drift_fg: RGB = theme["drift_fg"]  # type: ignore[assignment]
+    wood_fg: RGB = theme["wood_fg"]            # type: ignore[assignment]
+    trim_fg: RGB = theme["trim_fg"]            # type: ignore[assignment]
+    mullion_fg: RGB = theme["mullion_fg"]      # type: ignore[assignment]
+    crest_fg: RGB = theme["crest_fg"]          # type: ignore[assignment]
+    sub_fg: RGB = theme["sub_fg"]              # type: ignore[assignment]
+    num_fg: RGB = theme["num_fg"]              # type: ignore[assignment]
+    num_hi: RGB = theme["num_hi"]              # type: ignore[assignment]
+    drift_fg: RGB = theme["drift_fg"]          # type: ignore[assignment]
+    fairy_colors: list[RGB] = theme["fairy_colors"]  # type: ignore[assignment]
 
     frame_mid = frame_lut[len(frame_lut) // 2]
     frame_hi = frame_lut[-1]
+    pine_mid = pine_lut[len(pine_lut) // 2]
+    pine_hi = pine_lut[-1]
     snow_head_fg = snow_lut[-1]
     snow_mid_fg = snow_lut[int(len(snow_lut) * 0.62)]
-    snow_dim_fg = snow_lut[int(len(snow_lut) * 0.22)]
+    snow_dim_fg = snow_lut[int(len(snow_lut) * 0.24)]
+
+    # Precomputed twinkling background winter stars
+    star_seeds = tuple(
+        (
+            hash2d(i, 19, 7),
+            hash2d(i, 31, 13),
+            1.4 + hash2d(i, 53, 29) * 2.4,
+            hash2d(i, 73, 41) * math.tau,
+            i,
+        )
+        for i in range(28)
+    )
 
     cached_layout: dict[str, int] = {}
 
@@ -737,35 +1047,50 @@ def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float,
         door_w, door_h = L["door_w"], L["door_h"]
         gap_x, gap_y = L["gap_x"], L["gap_y"]
         pad_x, pad_y = L["pad_x"], L["pad_y"]
+        roof_h = L["roof_h"]
         mode = L["mode"]
 
         cab_x1 = cab_x + cab_w - 1
         cab_y1 = cab_y + cab_h - 1
+        roof_top_y = max(0, cab_y - roof_h)
         tc = t % _CYCLE_DUR
 
         # ------------------------------------------------------------------
-        # Layer 1: Gentle Matrix-style falling snow in the open bg=None sky
+        # Layer 1: Starlit Winter Sky + Layered Drifting Snowfall (bg=None)
         # ------------------------------------------------------------------
+        for sx_f, sy_f, tw_freq, tw_off, idx in star_seeds:
+            sx = int(sx_f * cols)
+            sy = int(sy_f * rows)
+            if sy <= 0 or sy >= rows - 1:
+                continue
+            if cab_x - 4 <= sx <= cab_x1 + 4 and roof_top_y - 1 <= sy <= cab_y1 + 2:
+                continue
+            tw = 0.5 + 0.5 * math.sin(t * tw_freq + tw_off)
+            if tw < 0.35:
+                continue
+            if tw > 0.88:
+                surf.set_glyph(sx, sy, "✦" if (idx & 1) == 0 else "✧", fg=crest_fg, attrs=1)
+            elif tw > 0.62:
+                surf.set_glyph(sx, sy, "+", fg=snow_mid_fg, attrs=0)
+            else:
+                surf.set_glyph(sx, sy, "·", fg=snow_dim_fg, attrs=2)
+
         snow_tick = int(t * 2.5)
         for x in range(0, cols):
-            in_cab_x = cab_x - 1 <= x <= cab_x1 + 1
-            # Sparse deterministic snow columns
-            if hash2d(x, 11, 7) < (0.72 if in_cab_x else 0.58):
+            in_cab_x = cab_x - 3 <= x <= cab_x1 + 3
+            if hash2d(x, 11, 7) < (0.70 if in_cab_x else 0.54):
                 continue
-            speed = 2.6 + hash2d(x, 23, 13) * 3.4
-            trail_len = 2.4 + hash2d(x, 37, 17) * 2.6
+            speed = 2.4 + hash2d(x, 23, 13) * 3.2
+            trail_len = 2.2 + hash2d(x, 37, 17) * 2.4
             phase = hash2d(x, 59, 19) * (rows + trail_len)
             head_y = (phase + t * speed) % (rows + trail_len)
-            sway = int(round(math.sin(t * 0.9 + x * 0.5) * 0.65))
+            sway = int(round(math.sin(t * 0.85 + x * 0.45) * 0.85))
             sx = x + sway
             if not (0 <= sx < cols):
                 continue
 
             for y in range(0, rows):
-                # Never overwrite cabinet interior or header crest row
-                if cab_x - 1 <= sx <= cab_x1 + 1 and cab_y - 1 <= y <= cab_y1:
-                    continue
-                if cab_y >= 1 and y == cab_y - 1 and cab_x <= sx <= cab_x1:
+                if cab_x - 3 <= sx <= cab_x1 + 3 and roof_top_y <= y <= cab_y1 + 1:
                     continue
                 dist = head_y - y
                 if dist < 0.0 or dist > trail_len:
@@ -774,51 +1099,99 @@ def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float,
                 if dist < 1.0:
                     glyph = _SNOW_HEADS[int(hash2d(x, y, snow_tick // 3) * len(_SNOW_HEADS))]
                     surf.set_glyph(sx, y, glyph, fg=snow_head_fg, attrs=1 if energy > 0.85 else 0)
-                elif energy > 0.42:
+                elif energy > 0.45:
                     surf.set_glyph(sx, y, "·", fg=snow_mid_fg, attrs=0)
                 else:
                     surf.set_glyph(sx, y, ".", fg=snow_dim_fg, attrs=2)
 
-        # Gentle curved snowdrift along bottom margin beneath cabinet
+        # Sculpted two-row snowbank & frost sparkle along bottom beneath cabinet
         drift_y = cab_y1 + 2
         if drift_y < rows:
-            for x in range(max(1, cab_x - 6), min(cols - 1, cab_x1 + 7)):
-                rel = abs((x - (cab_x + cab_w * 0.5)) / max(1.0, cab_w * 0.6))
-                if rel < 1.0 and hash2d(x, drift_y, 41) > rel * 0.55:
-                    ch = "░" if rel < 0.45 else ("~" if (x & 1) == 0 else "_")
-                    surf.set_glyph(x, drift_y, ch, fg=drift_fg, attrs=2)
+            span_l = max(1, cab_x - 12)
+            span_r = min(cols - 1, cab_x1 + 13)
+            mid_x = cab_x + cab_w * 0.5
+            half_w = max(1.0, (span_r - span_l) * 0.52)
+            for x in range(span_l, span_r):
+                rel = abs((x - mid_x) / half_w)
+                if rel < 1.0:
+                    crest_h = math.cos(rel * math.pi * 0.5)
+                    if hash2d(x, drift_y, 41) < crest_h * 0.92:
+                        if crest_h > 0.72 and ((x + int(t * 2)) % 11 == 0):
+                            surf.set_glyph(x, drift_y, "✧", fg=snow_head_fg, attrs=1)
+                        elif crest_h > 0.55:
+                            surf.set_glyph(x, drift_y, "▒" if (x & 1) == 0 else "░", fg=drift_fg, attrs=0)
+                        else:
+                            surf.set_glyph(x, drift_y, "~" if (x & 1) == 0 else "_", fg=drift_fg, attrs=2)
+                    if drift_y + 1 < rows and rel < 0.82 and hash2d(x, drift_y + 1, 53) > rel * 0.65:
+                        surf.set_glyph(x, drift_y + 1, "░" if rel < 0.45 else "·", fg=snow_dim_fg, attrs=2)
 
         # ------------------------------------------------------------------
-        # Layer 2: Double-line Heirloom Cabinet Frame & Carved ░/▒ Trim
+        # Layer 2: Chalet Roof, Flanking Lanterns/Pines & Heirloom Frame
         # ------------------------------------------------------------------
+        _draw_chalet_roof(
+            surf, cab_x, cab_y, cab_w, roof_h, t,
+            frame_mid, frame_hi, wood_fg, crest_fg,
+            snow_head_fg, snow_mid_fg, pine_mid, pine_hi, fairy_colors,
+        )
+        _draw_side_scenery(
+            surf, cab_x, cab_y, cab_w, cab_h, t,
+            frame_mid, wood_fg, glow_lut, pine_mid, pine_hi, snow_head_fg, fairy_colors,
+        )
+
         surf.draw_box(cab_x, cab_y, cab_w, cab_h, fg=frame_mid, bg=None, attrs=0, style="double")
-        # Bold brass corner joints
         for cx, cy in ((cab_x, cab_y), (cab_x1, cab_y), (cab_x, cab_y1), (cab_x1, cab_y1)):
             corner_ch = surf.back[cy][cx][0]
             surf.set_glyph(cx, cy, corner_ch, fg=frame_hi, attrs=1)
 
-        # Cabinet plinth feet along bottom exterior if room
+        # Carved wooden cabinet plinth feet & decorative brass apron
         if cab_y1 + 1 < rows:
             foot_l = cab_x + 3
             foot_r = cab_x1 - 3
-            if foot_r > foot_l + 4:
-                surf.draw_text(foot_l - 1, cab_y + cab_h, "╚╩╝", fg=frame_mid, bg=None, attrs=0)
-                surf.draw_text(foot_r - 1, cab_y + cab_h, "╚╩╝", fg=frame_mid, bg=None, attrs=0)
+            if foot_r > foot_l + 6:
+                surf.draw_text(foot_l - 1, cab_y1 + 1, "╚╩╝", fg=frame_mid, bg=None, attrs=0)
+                surf.draw_text(foot_r - 1, cab_y1 + 1, "╚╩╝", fg=frame_mid, bg=None, attrs=0)
+                for rx in range(foot_l + 3, foot_r - 2):
+                    ch = "◈" if ((rx - cab_x) % 8 == 0) else "─"
+                    surf.set_glyph(rx, cab_y1 + 1, ch, fg=wood_fg, attrs=2)
 
-        # Subtle carved ░ / ▒ trim pilasters inside cabinet borders
+        # Carved ░ / ▒ pilasters & subtle brass diamond studs inside cabinet borders
         if pad_x >= 2:
             for ry in range(cab_y + 1, cab_y1):
-                trim_ch = "▒" if ((ry - cab_y) % 4 == 0) else "░"
-                surf.set_glyph(cab_x + 1, ry, trim_ch, fg=trim_fg, attrs=2)
-                surf.set_glyph(cab_x1 - 1, ry, trim_ch, fg=trim_fg, attrs=2)
+                mod = (ry - cab_y) % 6
+                trim_ch = "◈" if mod == 3 else ("▒" if mod == 0 else "░")
+                trim_at = 0 if trim_ch == "◈" else 2
+                surf.set_glyph(cab_x + 1, ry, trim_ch, fg=frame_hi if trim_ch == "◈" else trim_fg, attrs=trim_at)
+                surf.set_glyph(cab_x1 - 1, ry, trim_ch, fg=frame_hi if trim_ch == "◈" else trim_fg, attrs=trim_at)
         if pad_y >= 2:
             for rx in range(cab_x + 2, cab_x1 - 1):
                 trim_ch = "·" if ((rx - cab_x) % 4 == 0) else "░"
                 surf.set_glyph(rx, cab_y + 1, trim_ch, fg=trim_fg, attrs=2)
                 surf.set_glyph(rx, cab_y1 - 1, trim_ch, fg=trim_fg, attrs=2)
 
+        # Internal recessed wood/brass grid mullions between cubbies when gap == 1
+        start_x = cab_x + pad_x
+        start_y = cab_y + pad_y
+        if gap_x == 1 and gap_y == 1:
+            grid_x0 = start_x
+            grid_x1 = start_x + 6 * door_w + 5 * gap_x - 1
+            grid_y0 = start_y
+            grid_y1 = start_y + 4 * door_h + 3 * gap_y - 1
+            for col_sep in range(1, 6):
+                mx = start_x + col_sep * (door_w + gap_x) - 1
+                for ry in range(grid_y0, grid_y1 + 1):
+                    surf.set_glyph(mx, ry, "│", fg=mullion_fg, attrs=2)
+            for row_sep in range(1, 4):
+                my = start_y + row_sep * (door_h + gap_y) - 1
+                for rx in range(grid_x0, grid_x1 + 1):
+                    surf.set_glyph(rx, my, "─", fg=mullion_fg, attrs=2)
+            for row_sep in range(1, 4):
+                my = start_y + row_sep * (door_h + gap_y) - 1
+                for col_sep in range(1, 6):
+                    mx = start_x + col_sep * (door_w + gap_x) - 1
+                    surf.set_glyph(mx, my, "┼", fg=frame_mid, attrs=2)
+
         # ------------------------------------------------------------------
-        # Layer 3: Festive Header Crest & Day Progress Plaque
+        # Layer 3: Day Progress Plaque (Top Molding) & Progress Bar (Bottom)
         # ------------------------------------------------------------------
         opened_count = 0
         next_idx = -1
@@ -829,18 +1202,7 @@ def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float,
             elif next_idx == -1 and oa <= 0.01 and tc < _CLOSE_START:
                 next_idx = i
 
-        twinkle = int(t * 3.0) & 1
-        star_l = "✦" if twinkle == 0 else "✧"
-        star_r = "✧" if twinkle == 0 else "✦"
-        if cab_y >= 1:
-            if cab_w >= 54:
-                crest = f"{star_l} *  A D V E N T   C A L E N D A R  * {star_r}"
-            else:
-                crest = f"{star_l} * ADVENT * {star_r}"
-            crest_x = cab_x + (cab_w - len(crest)) // 2
-            surf.draw_text(crest_x, cab_y - 1, crest, fg=crest_fg, bg=None, attrs=1)
-
-        plaque = f"╡ ✦ 24 DAYS · {opened_count:02d}/24 ✦ ╞"
+        plaque = f"╡ ✦ 24 DAYS · DEC {max(1, opened_count):02d} · {opened_count:02d}/24 ✦ ╞"
         if len(plaque) + 6 <= cab_w:
             px = cab_x + (cab_w - len(plaque)) // 2
             surf.draw_text(px, cab_y, plaque, fg=sub_fg, bg=None, attrs=1)
@@ -848,11 +1210,22 @@ def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float,
             mini_p = f"╡ {opened_count:02d}/24 ╞"
             surf.draw_text(cab_x + (cab_w - len(mini_p)) // 2, cab_y, mini_p, fg=sub_fg, bg=None, attrs=1)
 
+        # Embedded brass countdown progress bar on bottom frame rail
+        if cab_w >= 44:
+            bar_w = 24
+            filled = opened_count
+            bar = "╡ " + ("━" * filled) + ("─" * (bar_w - filled)) + " ╞"
+            bx = cab_x + (cab_w - len(bar)) // 2
+            surf.draw_text(bx, cab_y1, "╡ ", fg=frame_hi, bg=None, attrs=1)
+            if filled > 0:
+                surf.draw_text(bx + 2, cab_y1, "━" * filled, fg=crest_fg, bg=None, attrs=1)
+            if filled < bar_w:
+                surf.draw_text(bx + 2 + filled, cab_y1, "─" * (bar_w - filled), fg=wood_fg, bg=None, attrs=2)
+            surf.draw_text(bx + 2 + bar_w, cab_y1, " ╞", fg=frame_hi, bg=None, attrs=1)
+
         # ------------------------------------------------------------------
         # Layer 4: 6x4 Grid of 24 Doors
         # ------------------------------------------------------------------
-        start_x = cab_x + pad_x
-        start_y = cab_y + pad_y
         for row_i in range(4):
             dy = start_y + row_i * (door_h + gap_y)
             for col_i in range(6):
@@ -871,6 +1244,7 @@ def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float,
                     is_next=(idx == next_idx),
                     door_lut=door_lut,
                     glow_lut=glow_lut,
+                    wood_fg=wood_fg,
                     num_fg=num_fg,
                     num_hi=num_hi,
                 )
