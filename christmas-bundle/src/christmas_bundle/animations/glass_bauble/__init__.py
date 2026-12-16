@@ -93,12 +93,27 @@ def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float,
         (
             hash2d(i, 13, 5),
             hash2d(i, 29, 11),
-            0.35 + hash2d(i, 47, 17) * 0.55,
-            1.4 + hash2d(i, 71, 23) * 2.4,
+            0.25 + hash2d(i, 47, 17) * 0.45,
+            1.6 + hash2d(i, 71, 23) * 2.6,
             hash2d(i, 97, 31) * math.tau,
             i % len(SPARKLE_GLYPHS),
         )
-        for i in range(24)
+        for i in range(34)
+    )
+
+    # Gentle two-depth falling snowfall (far soft dots + mid drifting flakes)
+    snow_seeds = tuple(
+        (
+            hash2d(i, 17, 41),
+            hash2d(i, 37, 53),
+            # layer 0 = far/slow, layer 1 = mid/crisp
+            0 if i < 16 else 1,
+            (1.6 + hash2d(i, 61, 67) * 1.1) if i < 16 else (2.9 + hash2d(i, 61, 67) * 1.6),
+            (0.55 + hash2d(i, 79, 83) * 0.45) if i < 16 else (0.85 + hash2d(i, 79, 83) * 0.55),
+            hash2d(i, 101, 107) * math.tau,
+            i,
+        )
+        for i in range(28)
     )
 
     def _draw_bauble(
@@ -464,7 +479,45 @@ def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float,
                 _draw_bauble(surf, t, cols, rows, cols * 0.5, radius, 0.12, 0.23, 1.65, 0.0, 0.78, 0.0, 0, True)
             )
 
-        # 4. Sparse floating dust sparkles in quiet open bg=None space
+        # 4. Gentle two-layer falling snow in open bg=None space behind ornaments
+        snow_far_fg = spec_lut[int(s_max * 0.36)]
+        snow_mid_fg = spec_lut[int(s_max * 0.82)]
+        snow_bright_fg = spec_lut[s_max]
+        for sx_f, sy_f, layer, fall_spd, sway_freq, sway_off, idx in snow_seeds:
+            sway_amp = 1.6 if layer == 0 else 2.8
+            wind_drift = (0.35 if layer == 0 else 0.70) * t
+            mx = int((sx_f * cols + wind_drift + math.sin(t * sway_freq + sway_off) * sway_amp) % cols)
+            my = int((sy_f * rows + t * fall_spd) % rows)
+            if my <= 0 or my >= rows - 1:
+                continue
+            blocked = False
+            for cx, cy, ax, sin_th, pivot_len, radius in rendered:
+                dvx = (mx - cx) * 0.5
+                dvy = my - cy
+                if math.hypot(dvx, dvy) < radius + 1.4:
+                    blocked = True
+                    break
+                if abs(mx - ax) < 3.0 + abs(sin_th) * pivot_len * 2.0 and my <= cy - radius + 1.0:
+                    blocked = True
+                    break
+            if blocked:
+                continue
+
+            if layer == 0:
+                ch = "·" if (idx & 1) == 0 else "."
+                surf.set_glyph(mx, my, ch, fg=snow_far_fg, attrs=2)
+            else:
+                glint = 0.5 + 0.5 * math.sin(t * 2.4 + sway_off)
+                if glint > 0.88:
+                    surf.set_glyph(mx, my, "*", fg=snow_bright_fg, attrs=1)
+                elif (idx % 3) == 0:
+                    surf.set_glyph(mx, my, "∗", fg=snow_mid_fg, attrs=0)
+                elif (idx % 3) == 1:
+                    surf.set_glyph(mx, my, "+", fg=snow_mid_fg, attrs=0)
+                else:
+                    surf.set_glyph(mx, my, "·", fg=snow_mid_fg, attrs=0)
+
+        # 5. Sparse floating dust sparkles in quiet open bg=None space
         for sx_f, sy_f, speed, tw_freq, tw_off, glyph_idx in dust_seeds:
             mx = int((sx_f * cols + math.sin(t * 0.42 + tw_off) * 2.2) % cols)
             my = int((sy_f * rows + t * speed) % rows)
@@ -485,19 +538,19 @@ def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float,
                 continue
 
             tw = 0.5 + 0.5 * math.sin(t * tw_freq + tw_off)
-            if tw < 0.28:
+            if tw < 0.22:
                 continue
-            if tw > 0.90:
+            if tw > 0.84:
                 ch = SPARKLE_GLYPHS[min(len(SPARKLE_GLYPHS) - 1, 3 + (glyph_idx & 1))]
-                fg = caustic_lut[c_max]
+                fg = gold_lut[m_max] if (glyph_idx & 1) == 0 else caustic_lut[c_max]
                 attrs = 1
-            elif tw > 0.58:
+            elif tw > 0.52:
                 ch = SPARKLE_GLYPHS[glyph_idx % 4]
-                fg = glass_lut[int(g_max * 0.68)]
+                fg = gold_lut[int(m_max * 0.72)] if (glyph_idx % 3) == 0 else glass_lut[int(g_max * 0.72)]
                 attrs = 0
             else:
                 ch = "·" if (glyph_idx & 1) == 0 else "."
-                fg = glass_lut[int(g_max * 0.38)]
+                fg = glass_lut[int(g_max * 0.42)]
                 attrs = 2
             surf.set_glyph(mx, my, ch, fg=fg, attrs=attrs)
 
