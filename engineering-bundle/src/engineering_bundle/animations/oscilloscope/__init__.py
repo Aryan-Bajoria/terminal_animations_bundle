@@ -172,7 +172,7 @@ def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float,
             panel_x = div_x + 2
             panel_inner_w = max(12, panel_w - 2)
             wave_w = max(12, panel_inner_w)
-            wave_h = 7 if ih >= 30 else (6 if ih >= 26 else 5)
+            wave_h = 5 if ih >= 26 else 4
         elif ih >= 13 and iw >= 34:
             mode = "stacked"
             scope_w = iw
@@ -515,15 +515,145 @@ def create_renderer(palette: str = PALETTES[0]) -> Callable[[DiffSurface, float,
                 surf.draw_text(px0, iy0 + 2, f"Δφ {deg:5.1f}°  ω {a:.2f}:{b:.2f}"[:pw], fg=dim_text_fg, attrs=0)
                 surf.draw_text(px0, iy0 + 3, "─" * pw, fg=bezel_fg, attrs=2)
 
-                ch1_y = iy0 + 5
+                ch1_y = iy0 + 4
                 surf.draw_text(px0, ch1_y, f"CH1 X(t)  1V  {a:4.2f}kHz"[:pw], fg=label_fg, attrs=0)
                 _draw_waveform_strip(surf, cfg, px0, ch1_y + 1, wave_w, wave_h, a, delta, t, lut, 0.58)
 
-                ch2_y = ch1_y + 2 + wave_h
+                ch2_y = ch1_y + 1 + wave_h
                 surf.draw_text(px0, ch2_y, f"CH2 Y(t)  1V  {b:4.2f}kHz"[:pw], fg=ch2_lut[-4], attrs=0)
                 _draw_waveform_strip(surf, cfg, px0, ch2_y + 1, wave_w, wave_h, b, 0.0, t, ch2_lut, 0.58)
 
                 foot_y = iy0 + ih - 3
+                cur_y = ch2_y + 1 + wave_h
+                avail = (foot_y - 1) - cur_y
+
+                # Live beam instant values for sidebar telemetry modules
+                x_inst = math.sin(a * u_head + delta)
+                y_inst = math.sin(b * u_head)
+                vx_inst = a * math.cos(a * u_head + delta)
+                vy_inst = b * math.cos(b * u_head)
+                vel_mag = math.hypot(vx_inst, vy_inst)
+
+                # Module A: Live FFT Harmonic Spectrum Analyzer
+                if avail >= 6:
+                    surf.draw_text(px0, cur_y, "─" * pw, fg=bezel_fg, attrs=2)
+                    cur_y += 1
+                    peak_db = -3.2 + 1.4 * math.sin(t * 2.1)
+                    surf.draw_text(px0, cur_y, f"FFT SPECTRUM  PK {peak_db:+4.1f}dB"[:pw], fg=label_fg, attrs=1)
+                    cur_y += 1
+                    spec_h = 3
+                    n_bins = min(pw, 28)
+                    bars = " ▁▂▃▄▅▆▇█"
+                    for bi in range(n_bins):
+                        f_khz = 0.5 + (bi / max(1, n_bins - 1)) * 5.5
+                        d_a = abs(f_khz - a)
+                        d_b = abs(f_khz - b)
+                        d_sum = abs(f_khz - min(5.8, abs(a - b) + 0.5))
+                        p_a = math.exp(-(d_a * d_a) * 14.0) * (0.88 + 0.12 * math.sin(t * 5.0 + bi))
+                        p_b = math.exp(-(d_b * d_b) * 14.0) * (0.85 + 0.15 * math.cos(t * 4.4 + bi))
+                        p_side = math.exp(-(d_sum * d_sum) * 18.0) * 0.34
+                        noise = 0.06 + 0.06 * (0.5 + 0.5 * math.sin(bi * 7.3 + t * 9.0))
+                        amp = clamp(max(p_a, p_b, p_side) + noise, 0.0, 1.0)
+                        is_ch2 = p_b > p_a and p_b > 0.25
+                        level_px = amp * spec_h
+                        for row_off in range(spec_h):
+                            ry = cur_y + (spec_h - 1 - row_off)
+                            cell_fill = clamp(level_px - row_off, 0.0, 1.0)
+                            if cell_fill <= 0.04:
+                                continue
+                            g_idx = min(8, max(1, int(cell_fill * 8 + 0.5)))
+                            if is_ch2:
+                                fg_b = ch2_lut[min(ch2_max, int(clamp(0.35 + amp * 0.65) * ch2_max))]
+                            else:
+                                fg_b = lut[min(max_idx, int(clamp(0.30 + amp * 0.70) * max_idx))]
+                            surf.set_glyph(px0 + bi, ry, bars[g_idx], fg=fg_b, attrs=1 if amp > 0.72 and row_off == spec_h - 1 else 0)
+                    cur_y += spec_h
+                    axis_str = "1k   2k   3k   4k   5k   6k"[:pw]
+                    surf.draw_text(px0, cur_y, axis_str, fg=grat_fg, attrs=2)
+                    cur_y += 1
+                    avail = (foot_y - 1) - cur_y
+
+                # Module B: Live Signal Telemetry & Bipolar Level Meters
+                if avail >= 6:
+                    surf.draw_text(px0, cur_y, "─" * pw, fg=bezel_fg, attrs=2)
+                    cur_y += 1
+                    surf.draw_text(px0, cur_y, "SIGNAL TELEMETRY"[:pw], fg=label_fg, attrs=1)
+                    cur_y += 1
+                    surf.draw_text(px0, cur_y, f"X:{x_inst:+5.2f}V   Y:{y_inst:+5.2f}V"[:pw], fg=head_fg, attrs=0)
+                    cur_y += 1
+                    surf.draw_text(px0, cur_y, f"Vpp:2.00V  |v|:{vel_mag:4.2f}"[:pw], fg=dim_text_fg, attrs=0)
+                    cur_y += 1
+
+                    m_w = max(8, min(19, pw - 7))
+                    mid_m = m_w // 2
+                    for m_lbl, m_val, m_fg in (("CH1", x_inst, label_fg), ("CH2", y_inst, ch2_lut[-4])):
+                        pos = int(round((m_val * 0.5 + 0.5) * (m_w - 1)))
+                        pos = max(0, min(m_w - 1, pos))
+                        surf.draw_text(px0, cur_y, f"{m_lbl} [", fg=dim_text_fg, attrs=2)
+                        for mi in range(m_w):
+                            if mi == pos:
+                                surf.set_glyph(px0 + 5 + mi, cur_y, "●", fg=head_fg, attrs=1)
+                            elif min(mid_m, pos) <= mi <= max(mid_m, pos):
+                                surf.set_glyph(px0 + 5 + mi, cur_y, "━", fg=m_fg, attrs=0)
+                            elif mi == mid_m:
+                                surf.set_glyph(px0 + 5 + mi, cur_y, "┼", fg=grat_fg, attrs=2)
+                            else:
+                                surf.set_glyph(px0 + 5 + mi, cur_y, "─", fg=grat_fg, attrs=2)
+                        surf.set_glyph(px0 + 5 + m_w, cur_y, "]", fg=dim_text_fg, attrs=2)
+                        cur_y += 1
+                    avail = (foot_y - 1) - cur_y
+
+                # Module C: Live Phasor Vector Gauge & Harmonic Coherence
+                if avail >= 4:
+                    surf.draw_text(px0, cur_y, "─" * pw, fg=bezel_fg, attrs=2)
+                    cur_y += 1
+                    surf.draw_text(px0, cur_y, "PHASOR · COHERENCE"[:pw], fg=label_fg, attrs=1)
+                    cur_y += 1
+                    ph_arrows = ("→", "↗", "↑", "↖", "←", "↙", "↓", "↘")
+                    p_ang = int((deg / 45.0) % 8)
+                    q_val = 0.96 - 0.14 * morph
+                    cos_d = math.cos(delta)
+                    sin_d = math.sin(delta)
+                    surf.draw_text(px0, cur_y, f"VEC({ph_arrows[p_ang]})  cos:{cos_d:+.2f} sin:{sin_d:+.2f}"[:pw], fg=ch2_lut[-4], attrs=0)
+                    cur_y += 1
+                    surf.draw_text(px0, cur_y, f"LOBES:{a0}x{b0}  Q:{q_val:.2f}  τ:275ms"[:pw], fg=dim_text_fg, attrs=2)
+                    cur_y += 1
+                    avail = (foot_y - 1) - cur_y
+
+                # Module D: Rotary Dial Controls, Status LEDs & Harmonic Queue
+                if avail >= 2:
+                    if avail >= 3:
+                        surf.draw_text(px0, cur_y, "─" * pw, fg=bezel_fg, attrs=2)
+                        cur_y += 1
+                    dial_chars = ("↑", "↗", "→", "↘", "↓", "↙", "←", "↖")
+                    d_gain = dial_chars[int((t * 0.7) % 8)]
+                    d_phase = dial_chars[int((deg / 45.0) % 8)]
+                    d_decay = dial_chars[int((2 + morph * 4) % 8)]
+                    surf.draw_text(
+                        px0,
+                        cur_y,
+                        f"({d_gain})GAIN  ({d_phase})PHASE  ({d_decay})DEC"[:pw],
+                        fg=label_fg,
+                        attrs=0,
+                    )
+                    cur_y += 1
+                    pll_on = morph < 0.05
+                    surf.draw_text(
+                        px0,
+                        cur_y,
+                        ("● PLL LOCK  " if pll_on else "○ SLEWING   ") + ("● MORPH" if not pll_on else "● PERSIST")[: max(0, pw - 12)],
+                        fg=head_fg if pll_on else ch2_lut[-4],
+                        attrs=1 if not pll_on else 0,
+                    )
+                    cur_y += 1
+                    if cur_y < foot_y - 1:
+                        qx = px0
+                        for ri, (ra, rb) in enumerate(_RATIOS):
+                            tag = f"[{ra}:{rb}]" if ri == idx0 else f"{ra}:{rb}"
+                            if qx + len(tag) <= px0 + pw:
+                                surf.draw_text(qx, cur_y, tag, fg=head_fg if ri == idx0 else dim_text_fg, attrs=1 if ri == idx0 else 2)
+                                qx += len(tag) + 1
+
                 if foot_y > ch2_y + wave_h + 1:
                     surf.draw_text(px0, foot_y - 1, "─" * pw, fg=bezel_fg, attrs=2)
                 surf.draw_text(px0, foot_y, "TRIG: CH2 ↑   SLOPE +"[:pw], fg=dim_text_fg, attrs=2)
