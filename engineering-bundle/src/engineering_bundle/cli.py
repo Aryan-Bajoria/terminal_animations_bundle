@@ -8,7 +8,7 @@ import random
 import sys
 import textwrap
 import time
-from typing import Sequence
+from typing import Callable, Sequence
 
 from .animations import AnimationEntry, available_slugs, list_animations, load_animation
 from .engine import (
@@ -29,6 +29,9 @@ _STEEL = (176, 194, 214)
 _MUTED = (114, 134, 162)
 _BORDER = (64, 132, 188)
 _ALERT_ORANGE = (248, 132, 64)
+
+_Renderer = Callable[[DiffSurface, float, float], None]
+_RendererFactory = Callable[[AnimationEntry, str | None], _Renderer]
 
 
 def _format_list(entries: Sequence[AnimationEntry]) -> str:
@@ -62,6 +65,7 @@ def _run_shuffle(
     interval: float,
     total_duration: float | None,
     palette: str | None,
+    create_renderer: _RendererFactory,
 ) -> int:
     if not entries:
         return 1
@@ -77,8 +81,16 @@ def _run_shuffle(
                 break
             step_dur = min(interval, remaining)
         chosen_palette = palette if (palette is not None and palette in entry.palettes) else None
-        renderer = entry.create_renderer(chosen_palette)
-        reason = run_loop(renderer, fps=fps, duration=step_dur, on_key=_shuffle_on_key)
+        renderer = create_renderer(entry, chosen_palette)
+        renderer_on_key = getattr(renderer, "on_key", None)
+
+        def on_key(key: bytes) -> str | None:
+            action = _shuffle_on_key(key)
+            if action is None and renderer_on_key is not None:
+                return renderer_on_key(key)
+            return action
+
+        reason = run_loop(renderer, fps=fps, duration=step_dur, on_key=on_key)
         if reason == "quit":
             break
         if reason == "prev":
@@ -88,11 +100,13 @@ def _run_shuffle(
     return 0
 
 
-def _run_tui_picker(entries: Sequence[AnimationEntry], fps: int) -> int:
+def _run_tui_picker(
+    entries: Sequence[AnimationEntry], fps: int, create_renderer: _RendererFactory,
+    selected: int = 0,
+) -> int:
     if not entries:
         return 1
 
-    selected = 0
     palette_idx = [0] * len(entries)
     # Deterministic blueprint signal pulses drifting in the transparent outer margin
     signal_traces: list[tuple[float, float, float, int]] = [
@@ -265,14 +279,14 @@ def _run_tui_picker(entries: Sequence[AnimationEntry], fps: int) -> int:
         if action == "launch":
             entry = entries[selected]
             pal = entry.palettes[palette_idx[selected]]
-            renderer = entry.create_renderer(pal)
-            run_loop(renderer, fps=fps)
+            renderer = create_renderer(entry, pal)
+            run_loop(renderer, fps=fps, on_key=getattr(renderer, "on_key", None))
         elif action == "shuffle":
-            _run_shuffle(entries, fps=fps, interval=15.0, total_duration=None, palette=None)
+            _run_shuffle(entries, fps=fps, interval=15.0, total_duration=None, palette=None,
+                         create_renderer=create_renderer)
         elif action == "random":
-            entry = random.choice(entries)
-            renderer = entry.create_renderer(entry.palettes[0])
-            run_loop(renderer, fps=fps)
+            renderer = create_renderer(random.choice(entries), None)
+            run_loop(renderer, fps=fps, on_key=getattr(renderer, "on_key", None))
 
 
 def _build_parser(slugs: Sequence[str]) -> argparse.ArgumentParser:
@@ -306,6 +320,12 @@ def _build_parser(slugs: Sequence[str]) -> argparse.ArgumentParser:
         help="Auto-exit after DURATION seconds",
     )
     parser.add_argument("--palette", type=str, default=None, help="Color palette name")
+    airflow = parser.add_argument_group("airflow options")
+    airflow.add_argument("--model", metavar="NAME_OR_PATH", help="wing, cow, car, sphere, or an OBJ/STL file")
+    from .animations.wind_tunnel import RENDER_MODES
+
+    airflow.add_argument("--render", choices=RENDER_MODES, help="Display mode (auto uses native pixels where supported)")
+    airflow.add_argument("--up", choices=("y", "z"), help="Imported model's vertical axis (OBJ: y; STL: z)")
     return parser
 
 
@@ -315,6 +335,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser(slugs)
     args = parser.parse_args(argv)
     fps = max(1, args.fps)
+    airflow_opts = {
+        key: getattr(args, key) for key in ("model", "render", "up")
+        if getattr(args, key) is not None
+    }
+
+    def create_renderer(entry: AnimationEntry, palette: str | None) -> _Renderer:
+        options = airflow_opts if entry.slug == "airflow" else {}
+        try:
+            return entry.create_renderer(palette, **options)
+        except ValueError as exc:
+            parser.error(str(exc))
 
     if args.slug is not None and not (args.list or args.shuffle or args.random):
         try:
@@ -326,8 +357,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"Invalid palette {args.palette!r} for {entry.slug!r}. "
                 f"Choose from: {', '.join(entry.palettes)}"
             )
-        renderer = entry.create_renderer(args.palette if args.palette else entry.palettes[0])
-        run_loop(renderer, fps=fps, duration=args.duration)
+        if airflow_opts and entry.slug != "airflow":
+            parser.error("--model/--render/--up apply only to the airflow animation")
+        renderer = create_renderer(entry, args.palette)
+        run_loop(renderer, fps=fps, duration=args.duration, on_key=getattr(renderer, "on_key", None))
         return 0
 
     entries = list_animations()
@@ -343,6 +376,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             interval=args.interval,
             total_duration=args.duration,
             palette=args.palette,
+            create_renderer=create_renderer,
         )
 
     if args.random:
@@ -353,12 +387,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 parser.error(f"No animation supports palette {args.palette!r}")
             pool = matching
         chosen = random.choice(pool)
-        renderer = chosen.create_renderer(args.palette if args.palette else chosen.palettes[0])
-        run_loop(renderer, fps=fps, duration=args.duration)
+        renderer = create_renderer(chosen, args.palette)
+        run_loop(renderer, fps=fps, duration=args.duration, on_key=getattr(renderer, "on_key", None))
         return 0
 
     if sys.stdin.isatty() and sys.stdout.isatty():
-        return _run_tui_picker(entries, fps=fps)
+        selected = slugs.index("airflow") if airflow_opts else 0
+        return _run_tui_picker(entries, fps, create_renderer, selected)
 
     parser.print_help()
     print()

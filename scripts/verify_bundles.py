@@ -6,8 +6,9 @@ Runs:
 2. Packaging checks (`bash -n PKGBUILD` and `tomllib` on Python 3.11+).
 3. Real PTY hygiene & terminal restoration checks on all 11 animations
    (DEC Mode 2026 bracketing, `?1049l`, `?25h`, `?7h`, SGR reset, exit code 0).
-4. `DiffSurface` ANSI cell audit (`100x32` at multiple timestamps):
-   zero `▀` half-blocks, >=95% `bg=None` native transparent background,
+4. Native wind tunnel frame sizes and image cleanup over a Kitty-compatible PTY.
+5. `DiffSurface` ANSI cell audit (`100x32` at multiple timestamps):
+   >=95% `bg=None` and no `▀` outside airflow's half-block mode,
    active multi-tier `attrs`, and frame-to-frame motion delta.
 """
 
@@ -45,22 +46,22 @@ BUNDLES = (
 )
 
 
-def _set_pty_size(fd: int, rows: int, cols: int) -> None:
-    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
-
-
-def _check_pty(src_dir: Path, pkg: str, slug: str, rows: int = 36, cols: int = 110) -> tuple[bool, str]:
+def _check_pty(src_dir: Path, pkg: str, slug: str, rows: int = 36, cols: int = 110,
+               *, pixels: bool = False) -> tuple[bool, str]:
     master_fd, slave_fd = pty.openpty()
-    _set_pty_size(slave_fd, rows, cols)
+    width, height = (cols * 6, rows * 12) if pixels else (0, 0)
+    fcntl.ioctl(slave_fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, width, height))
 
     env = os.environ.copy()
     env["PYTHONPATH"] = str(src_dir)
-    env.setdefault("TERM", "xterm-256color")
+    env["TERM"] = "xterm-kitty" if pixels else "xterm-256color"
+    for key in ("TERM_PROGRAM", "NO_COLOR", "TMUX", "STY"):
+        env.pop(key, None)
     env.setdefault("COLORTERM", "truecolor")
     env["COLUMNS"] = str(cols)
     env["LINES"] = str(rows)
 
-    cmd = [sys.executable, "-m", pkg, slug, "--duration", "0.6"]
+    cmd = [sys.executable, "-m", pkg, slug, "--duration", "1.2" if pixels else "0.6"]
     t0 = time.perf_counter()
     proc = subprocess.Popen(
         cmd,
@@ -116,6 +117,26 @@ def _check_pty(src_dir: Path, pkg: str, slug: str, rows: int = 36, cols: int = 1
         issues.append("sgr_reset")
     if b"Traceback (most recent call last)" in stream:
         issues.append("traceback")
+    if pixels:
+        headers = re.findall(rb"\x1b_G([^;\x1b]*)", stream)
+        dims = {(int(w), int(h)) for header in headers
+                for w, h in re.findall(rb"(?:^|,)s=(\d+),v=(\d+)(?:,|$)", header)}
+        # The base scene uses the full interior; the animated overlay may be 1/3 size because
+        # kitty scales an image to its placement rectangle.
+        allowed = {(width, height - 24), (max(1, width // 3), max(1, (height - 24) // 3))}
+        if not dims or not dims <= allowed:
+            issues.append(f"image_size={sorted(dims)}")
+        active: set[bytes] = set()
+        for header in headers:
+            keys = dict(part.split(b"=", 1) for part in header.split(b","))
+            if keys.get(b"a") == b"p":
+                active.add(keys[b"i"])
+            elif keys.get(b"a") == b"d" and keys.get(b"d") == b"I":
+                active.discard(keys[b"i"])
+        if active or not any(b"a=p," in h for h in headers):
+            issues.append("image_placement_or_cleanup")
+    elif b"\x1b_G" in stream:
+        issues.append("unexpected_image")
 
     frames = re.findall(rb"\x1b\[\?2026h(.*?)\x1b\[\?2026l", stream, flags=re.DOTALL)
     steady = frames[1:] if len(frames) > 1 else frames
@@ -126,7 +147,9 @@ def _check_pty(src_dir: Path, pkg: str, slug: str, rows: int = 36, cols: int = 1
     return True, detail
 
 
-def _check_surface_audit(src_dir: Path, pkg: str, slug: str) -> tuple[bool, str]:
+def _check_surface_audit(
+    src_dir: Path, pkg: str, slug: str, *, braille: bool = False,
+) -> tuple[bool, str]:
     sys_path_added = False
     if str(src_dir) not in sys.path:
         sys.path.insert(0, str(src_dir))
@@ -135,7 +158,7 @@ def _check_surface_audit(src_dir: Path, pkg: str, slug: str) -> tuple[bool, str]
         engine_mod = importlib.import_module(f"{pkg}.engine")
         anims_mod = importlib.import_module(f"{pkg}.animations")
         entry = anims_mod.load_animation(slug)
-        renderer = entry.create_renderer()
+        renderer = entry.create_renderer(**({"render": "braille"} if braille else {}))
 
         orig_get_size = shutil.get_terminal_size
         shutil.get_terminal_size = lambda fallback=(100, 32): os.terminal_size((100, 32))
@@ -143,6 +166,8 @@ def _check_surface_audit(src_dir: Path, pkg: str, slug: str) -> tuple[bool, str]
             surf = engine_mod.DiffSurface()
         finally:
             shutil.get_terminal_size = orig_get_size
+        if slug == "airflow":
+            surf.no_color = False
 
         snapshots: list[list[list[object]]] = []
         half_blocks = 0
@@ -174,7 +199,12 @@ def _check_surface_audit(src_dir: Path, pkg: str, slug: str) -> tuple[bool, str]
             deltas.append(changed)
 
         bg_none_pct = (bg_none_cells / max(1, total_cells)) * 100.0
-        ok = half_blocks == 0 and bg_none_pct >= 95.0 and len(attrs_seen) >= 2 and all(d > 0 for d in deltas)
+        half_pixel_mode = slug == "airflow" and not braille
+        pixels_ok = (
+            half_blocks > 0 and bg_none_pct >= 60.0 if half_pixel_mode
+            else half_blocks == 0 and bg_none_pct >= (100.0 if braille else 95.0)
+        )
+        ok = pixels_ok and len(attrs_seen) >= 2 and all(d > 0 for d in deltas)
         detail = (
             f"halfblocks={half_blocks} bg_none={bg_none_pct:.1f}% "
             f"attrs={sorted(attrs_seen)} deltas={deltas}"
@@ -242,6 +272,15 @@ def main() -> int:
             else:
                 failures += 1
                 print(f"[FAIL] {pkg}/{slug:<8} | pty=({pty_ok}: {pty_detail}) | cells=({cell_ok}: {cell_detail})")
+            if slug == "airflow":
+                ok, detail = _check_surface_audit(src_dir, pkg, slug, braille=True)
+                if not ok:
+                    failures += 1
+                print(f"[{'PASS' if ok else 'FAIL'}] {pkg}/{slug} (braille) | {detail}")
+                ok, detail = _check_pty(src_dir, pkg, slug, pixels=True)
+                if not ok:
+                    failures += 1
+                print(f"[{'PASS' if ok else 'FAIL'}] {pkg}/{slug} (native pixels) | {detail}")
 
     if failures:
         print(f"\nVerification FAILED ({failures} check(s) failed).")

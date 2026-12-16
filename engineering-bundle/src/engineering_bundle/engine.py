@@ -253,7 +253,11 @@ class DiffSurface:
         self.rows = 0
         self.front: list[list[Cell]] = []
         self.back: list[list[Cell]] = []
-        self._needs_resize = True
+        self._needs_resize = False
+        self._clear_pending = False
+        self._graphics = b""
+        self._graphics_cleanup = b""
+        self.resize_epoch = 0
         self.resize()
 
     def mark_resized(self, *_args: object) -> None:
@@ -265,7 +269,17 @@ class DiffSurface:
         self.rows = max(8, size.lines)
         self.front = [[SENTINEL_CELL] * self.cols for _ in range(self.rows)]
         self.back = [[EMPTY_CELL] * self.cols for _ in range(self.rows)]
-        self._needs_resize = False
+        self.resize_epoch += 1
+
+    def begin_frame(self) -> None:
+        if self._needs_resize:
+            self._needs_resize = False
+            self.resize()
+            self._clear_pending = True
+
+    def set_graphics(self, frame: bytes, cleanup: bytes) -> None:
+        """Queue an image update and its owned-resource cleanup for this terminal."""
+        self._graphics, self._graphics_cleanup = frame, cleanup
 
     def clear_back(self, bg: Color = None) -> None:
         """Reset back buffer, defaulting to native transparent terminal background (`bg=None`)."""
@@ -408,9 +422,9 @@ class DiffSurface:
 
     def flush(self) -> int:
         out: list[str] = ["\x1b[?2026h"]
-        if self._needs_resize:
-            self.resize()
+        if self._clear_pending:
             out.append("\x1b[0m\x1b[2J")
+            self._clear_pending = False
 
         cur_fg: Color = (-2, -2, -2)
         cur_bg: Color = (-2, -2, -2)
@@ -474,13 +488,22 @@ class DiffSurface:
                 cur_x = x + 1
                 cur_y = y
 
-        if changed == 0 and len(out) == 1:
+        graphics, self._graphics = self._graphics, b""
+        if changed == 0 and len(out) == 1 and not graphics:
             return 0
 
-        out.append("\x1b[?2026l")
-        payload = "".join(out).encode("utf-8")
-        os.write(sys.stdout.fileno(), payload)
-        return len(payload)
+        if graphics:
+            payload = b"".join(("".join(out).encode("utf-8"), graphics, b"\x1b[?2026l"))
+        else:
+            out.append("\x1b[?2026l")
+            payload = "".join(out).encode("utf-8")
+        fd = sys.stdout.fileno()
+        written = os.write(fd, payload)
+        if written < len(payload):
+            rest = memoryview(payload)
+            while written < len(payload):
+                written += os.write(fd, rest[written:])
+        return written
 
 
 def run_loop(
@@ -526,6 +549,7 @@ def run_loop(
             dt = min(0.1, now - prev)
             prev = now
 
+            surface.begin_frame()
             render_fn(surface, t, dt)
             surface.flush()
 
@@ -553,12 +577,14 @@ def run_loop(
             elif sleep_for > 0:
                 time.sleep(sleep_for)
     finally:
-        os.write(sys.stdout.fileno(), b"\x1b[?2026l\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l")
-        if stdin_fd is not None and old_termios is not None:
-            termios.tcsetattr(stdin_fd, termios.TCSADRAIN, old_termios)
-        signal.signal(signal.SIGINT, old_sigint)
-        signal.signal(signal.SIGTERM, old_sigterm)
-        signal.signal(signal.SIGWINCH, old_sigwinch)
+        try:
+            os.write(sys.stdout.fileno(), surface._graphics_cleanup + b"\x1b[?2026l\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l")
+        finally:
+            if stdin_fd is not None and old_termios is not None:
+                termios.tcsetattr(stdin_fd, termios.TCSADRAIN, old_termios)
+            signal.signal(signal.SIGINT, old_sigint)
+            signal.signal(signal.SIGTERM, old_sigterm)
+            signal.signal(signal.SIGWINCH, old_sigwinch)
 
     return exit_reason
 
