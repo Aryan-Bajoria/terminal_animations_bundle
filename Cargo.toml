@@ -1,0 +1,49 @@
+[workspace]
+members = [
+    ".",
+    "crates/anim-core",
+    "christmas-bundle",
+    "engineering-bundle",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+ratatui = "0.29"
+crossterm = "0.28"
+clap = { version = "4.5", features = ["derive"] }
+flate2 = "1.0"
+base64 = "0.22"
+libc = "0.2"
+anim-core = { path = "crates/anim-core" }
+christmas-bundle = { path = "christmas-bundle" }
+engineering-bundle = { path = "engineering-bundle" }
+
+[package]
+name = "anim-studio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Unified 60 FPS ANSI & Ratatui Studio launcher for Christmas and Engineering terminal animations."
+
+[[bin]]
+name = "anim-studio"
+path = "src/main.rs"
+
+[dependencies]
+anim-core.workspace = true
+christmas-bundle.workspace = true
+engineering-bundle.workspace = true
+
+[dev-dependencies]
+ratatui.workspace = true
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = false

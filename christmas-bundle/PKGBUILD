@@ -1,24 +1,33 @@
 # Maintainer: Christmas Bundle Contributors
 pkgname=christmas-bundle
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
-pkgdesc="Six 60 FPS ANSI character-art festive Christmas terminal animations over a transparent native background"
-arch=('any')
-url="https://github.com/example/christmas-bundle"
+pkgdesc="Six 60 FPS ANSI & Ratatui festive Christmas terminal animations over a transparent native background"
+arch=('x86_64' 'aarch64')
+url="https://github.com/Aryan-Bajoria/terminal_animations_bundle"
 license=('MIT')
-depends=('python')
-makedepends=('python-build' 'python-installer' 'python-wheel' 'python-setuptools')
+depends=('gcc-libs')
+makedepends=('cargo')
 source=("$pkgname-$pkgver.tar.gz")
 sha256sums=('SKIP')
 
+prepare() {
+    cd "$srcdir/$pkgname-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
 build() {
     cd "$srcdir/$pkgname-$pkgver"
-    python -m build --wheel --no-isolation
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo build --frozen --release -p christmas-bundle
 }
 
 package() {
     cd "$srcdir/$pkgname-$pkgver"
-    python -m installer --destdir="$pkgdir" dist/*.whl
-    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
-    install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+    install -Dm755 "target/release/xmas-anim" "$pkgdir/usr/bin/xmas-anim"
+    install -Dm755 "target/release/christmas-bundle" "$pkgdir/usr/bin/christmas-bundle"
+    install -Dm644 "christmas-bundle/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 "christmas-bundle/README.md" "$pkgdir/usr/share/doc/$pkgname/README.md"
 }

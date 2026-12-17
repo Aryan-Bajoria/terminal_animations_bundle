@@ -1,6 +1,6 @@
-# Christmas Bundle — ANSI Edition (`xmas-anim`)
+# Christmas Bundle — Rust + Ratatui Edition (`xmas-anim`)
 
-A zero-dependency Python 3.10+ bundle of six 60 FPS ANSI character-art, Matrix-inspired living trail, and shaded-block (`░ ▒ ▓ █`) Christmas terminal animations rendered over a **native transparent terminal background** (`bg=None`).
+A compiled Rust bundle of six 60 FPS ANSI character-art, Matrix-inspired living trail, and shaded-block (`░ ▒ ▓ █`) Christmas terminal animations rendered in a **Ratatui Animation Studio TUI** over a **native transparent terminal background** (`Color::Reset`).
 
 ## Animations
 
@@ -13,38 +13,20 @@ A zero-dependency Python 3.10+ bundle of six 60 FPS ANSI character-art, Matrix-i
 | `wreath` | Festive Pine and Holly Wreath | ANSI Character Art + Shaded Blocks | `traditional`, `winterberry`, `gilded` |
 | `advent` | Visual Advent Calendar Reveal | ANSI Character Art + Shaded Blocks | `heirloom`, `nordic`, `evergreen` |
 
-## Installation
-
-### From Source (pip / venv)
+## Installation & Running
 
 ```bash
-pip install .
-```
+# Run directly from the Cargo workspace
+cargo run --release --bin xmas-anim
 
-Or run directly without installing:
-
-```bash
-PYTHONPATH=src python3 -m christmas_bundle
-```
-
-### Arch Linux (AUR / `yay`)
-
-Once published to the AUR, install with `yay`:
-
-```bash
-yay -S christmas-bundle
-```
-
-Or build locally from the included `PKGBUILD`:
-
-```bash
-makepkg -si
+# Or install binaries (`xmas-anim` & `christmas-bundle`)
+cargo install --path .
 ```
 
 ## Usage
 
 ```bash
-# Interactive transparent ANSI TUI picker (in a TTY)
+# Interactive Ratatui Animation Studio (live split-pane preview + palette swatches)
 xmas-anim
 
 # Launch a specific animation
@@ -60,19 +42,10 @@ xmas-anim --shuffle --interval 15
 xmas-anim --random --duration 20
 ```
 
-### Interactive TUI Controls
+### Ratatui Studio Controls
 
-- `↑`/`↓`, `j`/`k`, or `1`–`6`: Select animation
-- `←`/`→` or `p`: Cycle palette for the highlighted animation
-- `Enter`: Launch selected animation
-- `s`: Start shuffle mode
-- `r`: Launch a random animation
-- `q` / `Esc`: Quit
-
-## Engine Architecture
-
-- **DEC Mode 2026 Synchronized Output** with single-`os.write` frame flushes for tear-free rendering
-- **Double-Buffered Differential `DiffSurface`** with horizontal run-length & short-skip cursor optimization (`\x1b[{n}C` / `\x1b[{r};{c}H`)
-- **Virtual Pen SGR Deduplication** (`22`/`39`/`49` delta updates) supporting 24-bit truecolor, 256-color, ANSI 16-color, and `NO_COLOR`
-- **3-Tier ANSI Intensity** (`attrs`: bold highlight, normal body, dim trail/shadow) + **Perceptual OKLab Gradients & 4×4 Bayer Dithering**
-- **Guaranteed Terminal Restoration** across `q`, `Esc`, `Ctrl+C`, `SIGTERM`, and `SIGWINCH` resizes
+- `↑`/`↓`, `j`/`k`, or `1`–`6`: Select animation (updates live preview pane)
+- `←`/`→` or `p`: Cycle palette with live OKLab color swatches
+- `Enter` / `f`: Fullscreen mode (`i` toggles HUD, `Esc`/`q` returns to Studio)
+- `Space` / `-`/`+`: Pause/resume & adjust playback speed (`0.25×`..`2.50×`)
+- `/`: Search filter · `s`: Shuffle · `r`: Random · `?`: Help · `q`/`Esc`: Quit

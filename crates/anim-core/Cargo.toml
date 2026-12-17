@@ -1,0 +1,12 @@
+[package]
+name = "anim-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared 60 FPS ANSI surface, OKLab color ramps, synchronized DEC-2026 terminal runner, and Ratatui Animation Studio."
+
+[dependencies]
+ratatui.workspace = true
+crossterm.workspace = true
+clap.workspace = true
+libc.workspace = true

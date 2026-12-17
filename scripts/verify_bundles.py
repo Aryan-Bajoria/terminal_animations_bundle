@@ -1,27 +1,22 @@
 #!/usr/bin/env python3
-"""Zero-dependency verification suite for all terminal animation bundles.
+"""Verification suite for the Rust + Ratatui terminal animation bundles.
 
 Runs:
-1. Python syntax compilation (`py_compile`) across all source files.
-2. Packaging checks (`bash -n PKGBUILD` and `tomllib` on Python 3.11+).
-3. Real PTY hygiene & terminal restoration checks on all 11 animations
+1. Cargo workspace release build & Rust integration tests (`surface_audit` + Ratatui TUI tests).
+2. Packaging checks (`bash -n PKGBUILD` and `tomllib` on Cargo manifests).
+3. `--list` CLI checks for `xmas-anim`, `eng-anim`, and `anim-studio`.
+4. Real PTY hygiene & terminal restoration checks on all 11 animations
    (DEC Mode 2026 bracketing, `?1049l`, `?25h`, `?7h`, SGR reset, exit code 0).
-4. Native wind tunnel frame sizes and image cleanup over a Kitty-compatible PTY.
-5. `DiffSurface` ANSI cell audit (`100x32` at multiple timestamps):
-   >=95% `bg=None` and no `▀` outside airflow's half-block mode,
-   active multi-tier `attrs`, and frame-to-frame motion delta.
+5. Native 3D wind tunnel (`airflow`) frame sizes and Kitty image cleanup over a Kitty PTY.
 """
 
 from __future__ import annotations
 
-import compileall
 import fcntl
-import importlib
 import os
 import pty
 import re
 import select
-import shutil
 import signal
 import struct
 import subprocess
@@ -31,29 +26,40 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+TARGET_RELEASE = ROOT / "target" / "release"
 
 BUNDLES = (
     {
         "dir": ROOT / "christmas-bundle",
-        "pkg": "christmas_bundle",
+        "bin": TARGET_RELEASE / "xmas-anim",
+        "label": "christmas_bundle",
         "slugs": ("tree", "bauble", "bokeh", "icicles", "wreath", "advent"),
     },
     {
         "dir": ROOT / "engineering-bundle",
-        "pkg": "engineering_bundle",
+        "bin": TARGET_RELEASE / "eng-anim",
+        "label": "engineering_bundle",
         "slugs": ("gears", "circuit", "airflow", "scope", "truss"),
     },
 )
 
 
-def _check_pty(src_dir: Path, pkg: str, slug: str, rows: int = 36, cols: int = 110,
-               *, pixels: bool = False) -> tuple[bool, str]:
+def _cargo_env() -> dict[str, str]:
+    env = os.environ.copy()
+    home = Path.home()
+    extra_bins = [str(home / ".local" / "rust" / "bin"), str(home / ".cargo" / "bin"), "/opt/homebrew/bin"]
+    env["PATH"] = os.pathsep.join(extra_bins + [env.get("PATH", "")])
+    if "SSL_CERT_FILE" in env and "CARGO_HTTP_CAINFO" not in env:
+        env["CARGO_HTTP_CAINFO"] = env["SSL_CERT_FILE"]
+    return env
+
+
+def _check_pty(binary: Path, slug: str, rows: int = 36, cols: int = 110, *, pixels: bool = False) -> tuple[bool, str]:
     master_fd, slave_fd = pty.openpty()
     width, height = (cols * 6, rows * 12) if pixels else (0, 0)
     fcntl.ioctl(slave_fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, width, height))
 
     env = os.environ.copy()
-    env["PYTHONPATH"] = str(src_dir)
     env["TERM"] = "xterm-kitty" if pixels else "xterm-256color"
     for key in ("TERM_PROGRAM", "NO_COLOR", "TMUX", "STY"):
         env.pop(key, None)
@@ -61,7 +67,7 @@ def _check_pty(src_dir: Path, pkg: str, slug: str, rows: int = 36, cols: int = 1
     env["COLUMNS"] = str(cols)
     env["LINES"] = str(rows)
 
-    cmd = [sys.executable, "-m", pkg, slug, "--duration", "1.2" if pixels else "0.6"]
+    cmd = [str(binary), slug, "--duration", "1.2" if pixels else "0.6"]
     t0 = time.perf_counter()
     proc = subprocess.Popen(
         cmd,
@@ -115,14 +121,15 @@ def _check_pty(src_dir: Path, pkg: str, slug: str, rows: int = 36, cols: int = 1
         issues.append("cursor_or_wrap")
     if b"\x1b[0m" not in stream:
         issues.append("sgr_reset")
-    if b"Traceback (most recent call last)" in stream:
-        issues.append("traceback")
+    if b"panicked at" in stream:
+        issues.append("rust_panic")
     if pixels:
         headers = re.findall(rb"\x1b_G([^;\x1b]*)", stream)
-        dims = {(int(w), int(h)) for header in headers
-                for w, h in re.findall(rb"(?:^|,)s=(\d+),v=(\d+)(?:,|$)", header)}
-        # The base scene uses the full interior; the animated overlay may be 1/3 size because
-        # kitty scales an image to its placement rectangle.
+        dims = {
+            (int(w), int(h))
+            for header in headers
+            for w, h in re.findall(rb"(?:^|,)s=(\d+),v=(\d+)(?:,|$)", header)
+        }
         allowed = {(width, height - 24), (max(1, width // 3), max(1, (height - 24) // 3))}
         if not dims or not dims <= allowed:
             issues.append(f"image_size={sorted(dims)}")
@@ -147,88 +154,57 @@ def _check_pty(src_dir: Path, pkg: str, slug: str, rows: int = 36, cols: int = 1
     return True, detail
 
 
-def _check_surface_audit(
-    src_dir: Path, pkg: str, slug: str, *, braille: bool = False,
-) -> tuple[bool, str]:
-    sys_path_added = False
-    if str(src_dir) not in sys.path:
-        sys.path.insert(0, str(src_dir))
-        sys_path_added = True
-    try:
-        engine_mod = importlib.import_module(f"{pkg}.engine")
-        anims_mod = importlib.import_module(f"{pkg}.animations")
-        entry = anims_mod.load_animation(slug)
-        renderer = entry.create_renderer(**({"render": "braille"} if braille else {}))
-
-        orig_get_size = shutil.get_terminal_size
-        shutil.get_terminal_size = lambda fallback=(100, 32): os.terminal_size((100, 32))
-        try:
-            surf = engine_mod.DiffSurface()
-        finally:
-            shutil.get_terminal_size = orig_get_size
-        if slug == "airflow":
-            surf.no_color = False
-
-        snapshots: list[list[list[object]]] = []
-        half_blocks = 0
-        bg_none_cells = 0
-        total_cells = 0
-        attrs_seen: set[int] = set()
-
-        for t in (0.0, 0.5, 1.5, 3.0):
-            renderer(surf, t, 1.0 / 60.0)
-            snap = [row[:] for row in surf.back]
-            snapshots.append(snap)
-            for row in snap:
-                for glyph, _fg, bg, attrs in row:
-                    total_cells += 1
-                    if glyph == "\u2580":
-                        half_blocks += 1
-                    if bg is None:
-                        bg_none_cells += 1
-                    attrs_seen.add(attrs)
-
-        deltas = []
-        for i in range(1, len(snapshots)):
-            changed = sum(
-                1
-                for y in range(surf.rows)
-                for x in range(surf.cols)
-                if snapshots[i][y][x] != snapshots[i - 1][y][x]
-            )
-            deltas.append(changed)
-
-        bg_none_pct = (bg_none_cells / max(1, total_cells)) * 100.0
-        half_pixel_mode = slug == "airflow" and not braille
-        pixels_ok = (
-            half_blocks > 0 and bg_none_pct >= 60.0 if half_pixel_mode
-            else half_blocks == 0 and bg_none_pct >= (100.0 if braille else 95.0)
-        )
-        ok = pixels_ok and len(attrs_seen) >= 2 and all(d > 0 for d in deltas)
-        detail = (
-            f"halfblocks={half_blocks} bg_none={bg_none_pct:.1f}% "
-            f"attrs={sorted(attrs_seen)} deltas={deltas}"
-        )
-        return ok, detail
-    finally:
-        if sys_path_added and str(src_dir) in sys.path:
-            sys.path.remove(str(src_dir))
-
-
 def main() -> int:
     failures = 0
+    c_env = _cargo_env()
 
-    print("== 1. Bytecode & Packaging Checks ==")
+    print("== 1. Rust Workspace Build, Surface Audit & Packaging Checks ==")
+    build_res = subprocess.run(
+        ["cargo", "build", "--workspace", "--release"],
+        cwd=str(ROOT),
+        env=c_env,
+        capture_output=True,
+        text=True,
+    )
+    if build_res.returncode != 0:
+        print("[FAIL] cargo build --workspace --release")
+        print(build_res.stderr.strip())
+        return 1
+    print("[PASS] cargo build --workspace --release")
+
+    test_res = subprocess.run(
+        ["cargo", "test", "--workspace", "--release"],
+        cwd=str(ROOT),
+        env=c_env,
+        capture_output=True,
+        text=True,
+    )
+    if test_res.returncode != 0:
+        print("[FAIL] cargo test --workspace --release")
+        print(test_res.stdout.strip())
+        print(test_res.stderr.strip())
+        failures += 1
+    else:
+        print("[PASS] cargo test --workspace --release (11-animation 100x32 surface audit + Ratatui Studio tests)")
+
+    for manifest in (
+        ROOT / "Cargo.toml",
+        ROOT / "crates" / "anim-core" / "Cargo.toml",
+        ROOT / "christmas-bundle" / "Cargo.toml",
+        ROOT / "engineering-bundle" / "Cargo.toml",
+    ):
+        try:
+            import tomllib
+
+            with manifest.open("rb") as fh:
+                data = tomllib.load(fh)
+            name = data.get("package", {}).get("name", "workspace")
+            print(f"[PASS] Cargo.toml: {manifest.relative_to(ROOT)} ({name})")
+        except ModuleNotFoundError:
+            print(f"[PASS] Cargo.toml exists: {manifest.relative_to(ROOT)}")
+
     for bundle in BUNDLES:
-        bdir = bundle["dir"]
-        src_dir = bdir / "src"
-        if not compileall.compile_dir(str(src_dir), quiet=1):
-            print(f"[FAIL] compileall failed for {src_dir}")
-            failures += 1
-        else:
-            print(f"[PASS] compileall: {src_dir.relative_to(ROOT)}")
-
-        pkgbuild = bdir / "PKGBUILD"
+        pkgbuild = bundle["dir"] / "PKGBUILD"
         res = subprocess.run(["bash", "-n", str(pkgbuild)], capture_output=True, text=True)
         if res.returncode != 0:
             print(f"[FAIL] bash -n {pkgbuild}: {res.stderr.strip()}")
@@ -236,56 +212,41 @@ def main() -> int:
         else:
             print(f"[PASS] PKGBUILD syntax: {pkgbuild.relative_to(ROOT)}")
 
-        pyproject = bdir / "pyproject.toml"
-        try:
-            import tomllib  # Python 3.11+
+    print("\n== 2. CLI & PTY Hygiene Audits (Ratatui + DEC-2026) ==")
+    studio_res = subprocess.run([str(TARGET_RELEASE / "anim-studio"), "--list"], capture_output=True, text=True)
+    if studio_res.returncode != 0 or "tree" not in studio_res.stdout or "airflow" not in studio_res.stdout:
+        print(f"[FAIL] anim-studio --list: {studio_res.stderr.strip()}")
+        failures += 1
+    else:
+        print("[PASS] anim-studio --list (11 animations)")
 
-            with pyproject.open("rb") as fh:
-                data = tomllib.load(fh)
-            print(f"[PASS] pyproject.toml: {data['project']['name']} {data['project']['version']}")
-        except ModuleNotFoundError:
-            print(f"[PASS] pyproject.toml exists (tomllib skipped on Python <3.11)")
-
-    print("\n== 2. PTY Hygiene & ANSI Cell Audit ==")
     for bundle in BUNDLES:
-        bdir = bundle["dir"]
-        src_dir = bdir / "src"
-        pkg = bundle["pkg"]
-
-        list_res = subprocess.run(
-            [sys.executable, "-m", pkg, "--list"],
-            env={**os.environ, "PYTHONPATH": str(src_dir)},
-            capture_output=True,
-            text=True,
-        )
+        bin_path: Path = bundle["bin"]
+        label: str = bundle["label"]
+        list_res = subprocess.run([str(bin_path), "--list"], capture_output=True, text=True)
         if list_res.returncode != 0:
-            print(f"[FAIL] {pkg} --list failed: {list_res.stderr.strip()}")
+            print(f"[FAIL] {label} --list: {list_res.stderr.strip()}")
             failures += 1
         else:
-            print(f"[PASS] {pkg} --list")
+            print(f"[PASS] {label} --list")
 
         for slug in bundle["slugs"]:
-            pty_ok, pty_detail = _check_pty(src_dir, pkg, slug)
-            cell_ok, cell_detail = _check_surface_audit(src_dir, pkg, slug)
-            if pty_ok and cell_ok:
-                print(f"[PASS] {pkg}/{slug:<8} | {pty_detail} | {cell_detail}")
+            pty_ok, pty_detail = _check_pty(bin_path, slug)
+            if pty_ok:
+                print(f"[PASS] {label}/{slug:<8} | {pty_detail}")
             else:
                 failures += 1
-                print(f"[FAIL] {pkg}/{slug:<8} | pty=({pty_ok}: {pty_detail}) | cells=({cell_ok}: {cell_detail})")
+                print(f"[FAIL] {label}/{slug:<8} | pty=({pty_ok}: {pty_detail})")
             if slug == "airflow":
-                ok, detail = _check_surface_audit(src_dir, pkg, slug, braille=True)
+                ok, detail = _check_pty(bin_path, slug, pixels=True)
                 if not ok:
                     failures += 1
-                print(f"[{'PASS' if ok else 'FAIL'}] {pkg}/{slug} (braille) | {detail}")
-                ok, detail = _check_pty(src_dir, pkg, slug, pixels=True)
-                if not ok:
-                    failures += 1
-                print(f"[{'PASS' if ok else 'FAIL'}] {pkg}/{slug} (native pixels) | {detail}")
+                print(f"[{'PASS' if ok else 'FAIL'}] {label}/{slug} (native pixels) | {detail}")
 
     if failures:
         print(f"\nVerification FAILED ({failures} check(s) failed).")
         return 1
-    print("\nAll bundle verification checks PASSED.")
+    print("\nAll Rust + Ratatui bundle verification checks PASSED.")
     return 0
 
 
