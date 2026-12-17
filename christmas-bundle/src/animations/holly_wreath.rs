@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::f64::consts::{PI, TAU};
 
 use anim_core::{
-    build_oklab_lut, clamp, hash2d, lerp_rgb, py_mod_f64, py_mod_i32, value_noise2d, AirflowOpts,
+    build_oklab_lut, hash2d, lerp_rgb, value_noise2d, AirflowOpts, AnimError,
     Animation, AnimationMeta, Rgb, Surface, BAYER4, SHADE_BLOCKS, SPARKLE_GLYPHS,
 };
 
@@ -57,7 +57,7 @@ fn palette_spec(palette: &str) -> PaletteSpec {
 /// Choose a directional pine needle glyph aligned with radial bough spray.
 fn directional_needle(ang: f64, dx: f64, dy: f64, seed_val: f64) -> char {
     let splay = ang + (seed_val - 0.5) * 0.52;
-    let a = py_mod_f64(splay, PI);
+    let a = splay.rem_euclid(PI);
     if a < PI * 0.14 || a >= PI * 0.86 {
         if seed_val > 0.62 {
             return if dx >= 0.0 { '>' } else { '<' };
@@ -189,7 +189,7 @@ fn build_scene_cache(cols_u: usize, rows_u: usize) -> SceneCache {
 
             let core_dist = (u - 0.46).abs() / 0.54;
             let bough_wave = 0.5 + 0.5 * (ang * 12.0 - u * 3.4).sin();
-            let depth = clamp(1.0 - core_dist * 0.82 + (bough_wave - 0.5) * 0.34, 0.0, 1.0);
+            let depth = (1.0 - core_dist * 0.82 + (bough_wave - 0.5) * 0.34).clamp(0.0, 1.0);
 
             let h_val = hash2d(x, y, 71);
             let is_tip = core_dist > 0.68;
@@ -199,7 +199,7 @@ fn build_scene_cache(cols_u: usize, rows_u: usize) -> SceneCache {
             let attrs: u8;
 
             if core_dist < 0.35 && h_val < 0.58 {
-                let dithered = clamp(depth + bayer_row[(x & 3) as usize] * 0.22, 0.0, 1.0);
+                let dithered = (depth + bayer_row[(x & 3) as usize] * 0.22).clamp(0.0, 1.0);
                 let s_idx = ((dithered * 3.6) as usize).clamp(1, 3);
                 ch = SHADE_BLOCKS[s_idx];
                 alt_ch = ch;
@@ -226,7 +226,7 @@ fn build_scene_cache(cols_u: usize, rows_u: usize) -> SceneCache {
                 attrs = if depth < 0.36 { 2 } else { 0 };
             }
 
-            let lut_norm = clamp(0.14 + depth * 0.72, 0.0, 1.0);
+            let lut_norm = (0.14 + depth * 0.72).clamp(0.0, 1.0);
             let phase = ang * 2.0 + dx * 0.24;
             let idx = pine_cells.len();
             pine_cells.push(PineCell {
@@ -350,7 +350,7 @@ fn build_scene_cache(cols_u: usize, rows_u: usize) -> SceneCache {
                 if let Some(&p_idx) = pine_lookup.get(&(nx, ny)) {
                     let dist = (((nx - lx) as f64) * 0.5).hypot((ny - ly) as f64);
                     if dist <= 1.45 {
-                        neighbors.push((p_idx, clamp(1.0 - dist / 1.55, 0.0, 1.0)));
+                        neighbors.push((p_idx, (1.0 - dist / 1.55).clamp(0.0, 1.0)));
                     }
                 }
             }
@@ -443,6 +443,8 @@ struct HollyWreath {
     velvet_dark: Rgb,
     velvet_crease: Rgb,
     cache: Option<SceneCache>,
+    halo_boost: Vec<f64>,
+    bulb_states: Vec<(i32, i32, f64)>,
 }
 
 impl HollyWreath {
@@ -479,6 +481,8 @@ impl HollyWreath {
             velvet_dark,
             velvet_crease,
             cache: None,
+            halo_boost: Vec::new(),
+            bulb_states: Vec::new(),
         }
     }
 
@@ -656,10 +660,15 @@ impl Animation for HollyWreath {
             None => true,
         };
         if needs_rebuild {
-            self.cache = Some(build_scene_cache(cols_u, rows_u));
+            let built = build_scene_cache(cols_u, rows_u);
+            self.halo_boost.resize(built.pine_cells.len(), 0.0);
+            self.bulb_states.reserve(built.lights.len());
+            self.cache = Some(built);
         }
 
-        let scene = self.cache.as_ref().unwrap();
+        let Some(scene) = self.cache.as_ref() else {
+            return;
+        };
         let cols = cols_u as i32;
         let rows = rows_u as i32;
 
@@ -672,8 +681,8 @@ impl Animation for HollyWreath {
         let snow_row_mod = (rows - 2).max(1) as f64;
         let snow_col_mod = (cols - 2).max(1);
         for m in &scene.snow_motes {
-            let sy = (1.0 + py_mod_f64(m.sy0 + t * m.vy, snow_row_mod)) as i32;
-            let mut sx = py_mod_i32((m.sx0 + (t * 1.15 + m.phase).sin() * 1.6).round() as i32, snow_col_mod);
+            let sy = (1.0 + (m.sy0 + t * m.vy).rem_euclid(snow_row_mod)) as i32;
+            let mut sx = ((m.sx0 + (t * 1.15 + m.phase).sin() * 1.6).round() as i32).rem_euclid(snow_col_mod);
             if sx <= 0 {
                 sx = 1;
             }
@@ -704,22 +713,28 @@ impl Animation for HollyWreath {
             surf.set_glyph(st.x, st.y, SPARKLE_GLYPHS[sp_idx], Some(s_fg), s_attrs);
         }
 
-        // Layer 2: Accumulate warm fairy-light halo glow onto neighboring pine cells
-        let mut halo_boost = vec![0.0_f64; scene.pine_cells.len()];
-        let mut bulb_states: Vec<(i32, i32, f64)> = Vec::with_capacity(scene.lights.len());
+        // Layer 2: Accumulate warm fairy-light halo glow onto neighboring pine cells (reused scratch buffers)
+        let Some(scene) = self.cache.as_ref() else {
+            return;
+        };
+        self.halo_boost.clear();
+        self.halo_boost.resize(scene.pine_cells.len(), 0.0);
+        self.bulb_states.clear();
         for light in &scene.lights {
             let tw = 0.5 + 0.5 * (t * light.freq + light.phase).sin();
             let glow = tw * tw;
-            bulb_states.push((light.x, light.y, glow));
+            self.bulb_states.push((light.x, light.y, glow));
             if glow > 0.30 {
                 for &(p_idx, weight) in &light.neighbors {
                     let amt = glow * weight;
-                    if amt > halo_boost[p_idx] {
-                        halo_boost[p_idx] = amt;
+                    if amt > self.halo_boost[p_idx] {
+                        self.halo_boost[p_idx] = amt;
                     }
                 }
             }
         }
+        let halo_boost = &self.halo_boost;
+        let bulb_states = &self.bulb_states;
 
         // Layer 3: Evergreen pine torus with wind-shimmer tips & warm halo tinting
         let wind_t = t * 2.35;
@@ -729,7 +744,7 @@ impl Animation for HollyWreath {
             let mut glyph = cell.ch;
             if cell.is_tip {
                 let breeze = 0.5 + 0.5 * (cell.phase - wind_t).sin();
-                norm = clamp(norm + (breeze - 0.45) * 0.24, 0.0, 1.0);
+                norm = (norm + (breeze - 0.45) * 0.24).clamp(0.0, 1.0);
                 if breeze > 0.80 {
                     attrs = 1;
                     glyph = cell.alt_ch;
@@ -741,7 +756,7 @@ impl Animation for HollyWreath {
             let mut fg = self.pine_lut[((norm * pine_max as f64) as usize).min(pine_max)];
             let g_amt = halo_boost[idx];
             if g_amt > 0.0 {
-                fg = lerp_rgb(fg, self.warm_glow_fg, clamp(g_amt * 0.62, 0.0, 1.0));
+                fg = lerp_rgb(fg, self.warm_glow_fg, (g_amt * 0.62).clamp(0.0, 1.0));
                 if g_amt > 0.62 && !cell.is_tip && cell.is_shade {
                     glyph = '░';
                     attrs = 2;
@@ -782,7 +797,7 @@ impl Animation for HollyWreath {
         }
 
         // Layer 5: Twinkling fairy-light buds
-        for &(lx, ly, glow) in &bulb_states {
+        for &(lx, ly, glow) in bulb_states {
             let (ch, attrs) = if glow > 0.78 {
                 ('✦', 1)
             } else if glow > 0.48 {
@@ -792,7 +807,7 @@ impl Animation for HollyWreath {
             } else {
                 ('+', 2)
             };
-            let fg = self.light_lut[((clamp(glow, 0.0, 1.0) * light_max as f64) as usize).min(light_max)];
+            let fg = self.light_lut[((glow.clamp(0.0, 1.0) * light_max as f64) as usize).min(light_max)];
             surf.set_glyph(lx, ly, ch, Some(fg), attrs);
         }
 
@@ -801,6 +816,6 @@ impl Animation for HollyWreath {
     }
 }
 
-pub fn build(palette: &str, _opts: &AirflowOpts) -> Result<Box<dyn Animation>, String> {
+pub fn build(palette: &str, _opts: &AirflowOpts) -> Result<Box<dyn Animation>, AnimError> {
     Ok(Box::new(HollyWreath::new(palette)))
 }

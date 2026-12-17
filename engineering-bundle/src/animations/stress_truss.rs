@@ -1,8 +1,7 @@
-use std::collections::HashMap;
 use std::f64::consts::PI;
 
 use anim_core::{
-    build_oklab_lut, clamp, hash2d, lerp_rgb, py_mod_f64, py_mod_i32, AirflowOpts, Animation,
+    build_oklab_lut, hash2d, lerp_rgb, AirflowOpts, AnimError, Animation,
     AnimationMeta, BoxStyle, Rgb, Surface, BAYER4, SHADE_BLOCKS, SPARKLE_GLYPHS,
 };
 
@@ -62,15 +61,64 @@ fn palette_spec(palette: &str) -> PaletteSpec {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum MemberKind {
-    EndL,
-    EndR,
-    Bot,
-    Top,
-    Vert,
-    DiagL,
-    DiagR,
+    EndL = 0,
+    EndR = 1,
+    #[default]
+    Bot = 2,
+    Top = 3,
+    Vert = 4,
+    DiagL = 5,
+    DiagR = 6,
+}
+
+const MEMBER_KIND_COUNT: usize = 7;
+
+#[derive(Default)]
+struct TrussForces {
+    stride: usize,
+    values: Vec<f64>,
+    present: Vec<bool>,
+    loads: Vec<f64>,
+    peak: (MemberKind, usize, f64),
+}
+
+impl TrussForces {
+    fn reset(&mut self, n_bays: usize) {
+        self.stride = n_bays + 1;
+        let total = MEMBER_KIND_COUNT * self.stride;
+        self.values.clear();
+        self.values.resize(total, 0.0);
+        self.present.clear();
+        self.present.resize(total, false);
+        self.loads.clear();
+        self.loads.resize(n_bays + 1, 0.0);
+        self.peak = (MemberKind::Bot, 0, 0.0);
+    }
+
+    #[inline]
+    fn set(&mut self, kind: MemberKind, idx: usize, val: f64) {
+        let slot = (kind as usize) * self.stride + idx;
+        self.values[slot] = val;
+        self.present[slot] = true;
+        if val.abs() > self.peak.2.abs() {
+            self.peak = (kind, idx, val);
+        }
+    }
+
+    #[inline]
+    fn get(&self, kind: MemberKind, idx: usize) -> f64 {
+        self.values[(kind as usize) * self.stride + idx]
+    }
+
+    fn max_abs(&self) -> f64 {
+        self.values
+            .iter()
+            .zip(self.present.iter())
+            .filter_map(|(&v, &p)| p.then_some(v.abs()))
+            .fold(0.5_f64, f64::max)
+    }
 }
 
 fn member_label(kind: MemberKind, idx: usize) -> String {
@@ -85,8 +133,8 @@ fn member_label(kind: MemberKind, idx: usize) -> String {
 }
 
 fn beam_deflection(s: f64, u: f64) -> f64 {
-    let s = clamp(s, 0.0, 1.0);
-    let u = clamp(u, 0.02, 0.98);
+    let s = s.clamp(0.0, 1.0);
+    let u = u.clamp(0.02, 0.98);
     let b = 1.0 - u;
     let w = if s <= u {
         b * s * (1.0 - b * b - s * s)
@@ -94,34 +142,38 @@ fn beam_deflection(s: f64, u: f64) -> f64 {
         let sx = 1.0 - s;
         u * sx * (1.0 - u * u - sx * sx)
     };
-    let live_norm = clamp(w / 0.125, 0.0, 1.15);
+    let live_norm = (w / 0.125).clamp(0.0, 1.15);
     let dead_sag = 0.14 * (4.0 * s * (1.0 - s));
     live_norm + dead_sag
 }
 
-fn solve_pratt_truss(
+fn solve_pratt_truss_into(
     n_bays: usize,
     h_phys: f64,
     u_load: f64,
     p_live: f64,
     p_dead: f64,
-) -> (f64, f64, HashMap<(MemberKind, usize), f64>) {
-    let mut loads = vec![p_dead; n_bays + 1];
-    loads[0] = p_dead * 0.5;
-    loads[n_bays] = p_dead * 0.5;
+    forces: &mut TrussForces,
+) -> (f64, f64) {
+    forces.reset(n_bays);
+    forces.loads.fill(p_dead);
+    forces.loads[0] = p_dead * 0.5;
+    forces.loads[n_bays] = p_dead * 0.5;
 
-    let u_bay = clamp(u_load, 0.0, 1.0) * n_bays as f64;
+    let u_bay = u_load.clamp(0.0, 1.0) * n_bays as f64;
     let k = (u_bay as usize).min(n_bays - 1);
     let frac = u_bay - k as f64;
-    loads[k] += p_live * (1.0 - frac);
-    loads[k + 1] += p_live * frac;
+    forces.loads[k] += p_live * (1.0 - frac);
+    forces.loads[k + 1] += p_live * frac;
 
-    let r_a: f64 = loads
+    let r_a: f64 = forces
+        .loads
         .iter()
         .enumerate()
         .map(|(i, &l)| l * (1.0 - i as f64 / n_bays as f64))
         .sum();
-    let r_b: f64 = loads
+    let r_b: f64 = forces
+        .loads
         .iter()
         .enumerate()
         .map(|(i, &l)| l * (i as f64 / n_bays as f64))
@@ -131,63 +183,62 @@ fn solve_pratt_truss(
     let cos_t = 1.0 / diag_len;
     let sin_t = h_phys / diag_len;
 
-    let mut forces: HashMap<(MemberKind, usize), f64> = HashMap::new();
     let mid = n_bays / 2;
 
-    let f_end_l = -(r_a - loads[0]) / sin_t;
-    forces.insert((MemberKind::EndL, 0), f_end_l);
+    let f_end_l = -(r_a - forces.loads[0]) / sin_t;
+    forces.set(MemberKind::EndL, 0, f_end_l);
     let mut f_bot = -f_end_l * cos_t;
-    forces.insert((MemberKind::Bot, 0), f_bot);
+    forces.set(MemberKind::Bot, 0, f_bot);
 
-    let f_v1 = loads[1];
-    forces.insert((MemberKind::Vert, 1), f_v1);
-    forces.insert((MemberKind::Bot, 1), f_bot);
+    let f_v1 = forces.loads[1];
+    forces.set(MemberKind::Vert, 1, f_v1);
+    forces.set(MemberKind::Bot, 1, f_bot);
 
     let mut f_diag = -(f_end_l * sin_t + f_v1) / sin_t;
-    forces.insert((MemberKind::DiagL, 1), f_diag);
+    forces.set(MemberKind::DiagL, 1, f_diag);
     let mut f_top = f_end_l * cos_t - f_diag * cos_t;
-    forces.insert((MemberKind::Top, 1), f_top);
+    forces.set(MemberKind::Top, 1, f_top);
 
     for i in 2..mid {
-        let f_v = loads[i] - f_diag * sin_t;
-        forces.insert((MemberKind::Vert, i), f_v);
+        let f_v = forces.loads[i] - f_diag * sin_t;
+        forces.set(MemberKind::Vert, i, f_v);
         f_bot += f_diag * cos_t;
-        forces.insert((MemberKind::Bot, i), f_bot);
+        forces.set(MemberKind::Bot, i, f_bot);
         f_diag = -f_v / sin_t;
-        forces.insert((MemberKind::DiagL, i), f_diag);
+        forces.set(MemberKind::DiagL, i, f_diag);
         f_top -= f_diag * cos_t;
-        forces.insert((MemberKind::Top, i), f_top);
+        forces.set(MemberKind::Top, i, f_top);
     }
 
-    forces.insert((MemberKind::Vert, mid), -0.04);
+    forces.set(MemberKind::Vert, mid, -0.04);
 
-    let f_end_r = -(r_b - loads[n_bays]) / sin_t;
-    forces.insert((MemberKind::EndR, n_bays - 1), f_end_r);
+    let f_end_r = -(r_b - forces.loads[n_bays]) / sin_t;
+    forces.set(MemberKind::EndR, n_bays - 1, f_end_r);
     let mut f_bot_r = -f_end_r * cos_t;
-    forces.insert((MemberKind::Bot, n_bays - 1), f_bot_r);
+    forces.set(MemberKind::Bot, n_bays - 1, f_bot_r);
 
-    let f_vn = loads[n_bays - 1];
-    forces.insert((MemberKind::Vert, n_bays - 1), f_vn);
-    forces.insert((MemberKind::Bot, n_bays - 2), f_bot_r);
+    let f_vn = forces.loads[n_bays - 1];
+    forces.set(MemberKind::Vert, n_bays - 1, f_vn);
+    forces.set(MemberKind::Bot, n_bays - 2, f_bot_r);
 
     let mut f_diag_r = -(f_end_r * sin_t + f_vn) / sin_t;
-    forces.insert((MemberKind::DiagR, n_bays - 1), f_diag_r);
+    forces.set(MemberKind::DiagR, n_bays - 1, f_diag_r);
     let mut f_top_r = f_end_r * cos_t - f_diag_r * cos_t;
-    forces.insert((MemberKind::Top, n_bays - 2), f_top_r);
+    forces.set(MemberKind::Top, n_bays - 2, f_top_r);
 
     for j in 2..mid {
         let idx = n_bays - j;
-        let f_v = loads[idx] - f_diag_r * sin_t;
-        forces.insert((MemberKind::Vert, idx), f_v);
+        let f_v = forces.loads[idx] - f_diag_r * sin_t;
+        forces.set(MemberKind::Vert, idx, f_v);
         f_bot_r += f_diag_r * cos_t;
-        forces.insert((MemberKind::Bot, idx - 1), f_bot_r);
+        forces.set(MemberKind::Bot, idx - 1, f_bot_r);
         f_diag_r = -f_v / sin_t;
-        forces.insert((MemberKind::DiagR, idx), f_diag_r);
+        forces.set(MemberKind::DiagR, idx, f_diag_r);
         f_top_r -= f_diag_r * cos_t;
-        forces.insert((MemberKind::Top, idx - 1), f_top_r);
+        forces.set(MemberKind::Top, idx - 1, f_top_r);
     }
 
-    (r_a, r_b, forces)
+    (r_a, r_b)
 }
 
 struct PierCell {
@@ -286,11 +337,9 @@ fn build_layout(cols: usize, rows: usize) -> TrussLayout {
         0.85
     };
 
-    let (_, _, ref_forces) = solve_pratt_truss(n_bays, h_phys, 0.5, 1.0, 0.11);
-    let f_ref = ref_forces
-        .values()
-        .map(|v| v.abs())
-        .fold(0.5_f64, f64::max);
+    let mut ref_forces = TrussForces::default();
+    solve_pratt_truss_into(n_bays, h_phys, 0.5, 1.0, 0.11, &mut ref_forces);
+    let f_ref = ref_forces.max_abs();
 
     let mut pier_cells = Vec::new();
     for (side, anchor_x) in [(-1i32, left_x), (1i32, right_x)] {
@@ -323,19 +372,11 @@ fn build_layout(cols: usize, rows: usize) -> TrussLayout {
                     ((px + if is_course { 2 } else { 0 }).rem_euclid(4) == 0) && depth_t > 0.08;
                 let edge_dist = (px - x_lo).min(x_hi - 1 - px);
                 let noise = hash2d(px, py, 19);
-                let density = clamp(
-                    0.86 - depth_t * 0.24
+                let density = (0.86 - depth_t * 0.24
                         - if edge_dist == 0 { 0.14 } else { 0.0 }
                         - if is_mortar { 0.18 } else { 0.0 }
-                        + (noise - 0.5) * 0.18,
-                    0.0,
-                    1.0,
-                );
-                let dithered = clamp(
-                    density + BAYER4[(py as usize) & 3][(px as usize) & 3] * 0.18,
-                    0.0,
-                    1.0,
-                );
+                        + (noise - 0.5) * 0.18).clamp(0.0, 1.0);
+                let dithered = (density + BAYER4[(py as usize) & 3][(px as usize) & 3] * 0.18).clamp(0.0, 1.0);
                 let idx = ((dithered * 4.99) as usize).clamp(1, 4);
                 let ch = if is_mortar { '▒' } else { SHADE_BLOCKS[idx] };
                 let attrs = if dithered > 0.48 { 0 } else { 2 };
@@ -429,11 +470,12 @@ struct StressTrussAnim {
     load_head: Rgb,
     load_mid: Rgb,
     cache: Option<TrussLayout>,
+    forces: TrussForces,
 }
 
 impl StressTrussAnim {
     fn stress_style(&self, norm_force: f64) -> (Rgb, u8, f64) {
-        let mag = clamp(norm_force.abs(), 0.0, 1.0);
+        let mag = (norm_force.abs()).clamp(0.0, 1.0);
         if mag < 0.055 {
             return (self.dim_steel, 2, mag);
         }
@@ -445,10 +487,10 @@ impl StressTrussAnim {
             2
         };
         if norm_force < 0.0 {
-            let idx = (clamp(0.20 + mag * 0.80, 0.0, 1.0) * (self.comp_lut.len() - 1) as f64) as usize;
+            let idx = ((0.20 + mag * 0.80).clamp(0.0, 1.0) * (self.comp_lut.len() - 1) as f64) as usize;
             (self.comp_lut[idx], attrs, mag)
         } else {
-            let idx = (clamp(0.20 + mag * 0.80, 0.0, 1.0) * (self.tens_lut.len() - 1) as f64) as usize;
+            let idx = ((0.20 + mag * 0.80).clamp(0.0, 1.0) * (self.tens_lut.len() - 1) as f64) as usize;
             (self.tens_lut[idx], attrs, mag)
         }
     }
@@ -480,9 +522,9 @@ impl StressTrussAnim {
 
         let has_pulse = mag > 0.14;
         let pulse_speed = (0.58 + 0.95 * mag) * if flow_dir >= 0 { 1.0 } else { -1.0 };
-        let phase_off = py_mod_f64(seed as f64 * 0.37, 1.0);
-        let p1 = py_mod_f64(t * pulse_speed + phase_off, 1.0);
-        let p2 = py_mod_f64(p1 + 0.5, 1.0);
+        let phase_off = (seed as f64 * 0.37).rem_euclid(1.0);
+        let p1 = (t * pulse_speed + phase_off).rem_euclid(1.0);
+        let p2 = (p1 + 0.5).rem_euclid(1.0);
 
         let (arrow, base_glyph) = match kind {
             ElemKind::Horiz => (
@@ -522,11 +564,11 @@ impl StressTrussAnim {
 
             if has_pulse && dp < 0.068 {
                 glyph = if mag > 0.24 { arrow } else { '✦' };
-                let idx = ((clamp(0.80 + mag * 0.20, 0.0, 1.0) * lut_max as f64) as usize).min(lut_max);
+                let idx = (((0.80 + mag * 0.20).clamp(0.0, 1.0) * lut_max as f64) as usize).min(lut_max);
                 fg = lut[idx];
                 attrs = 1;
             } else if has_pulse && dp < 0.16 {
-                let idx = ((clamp(0.60 + mag * 0.35, 0.0, 1.0) * lut_max as f64) as usize).min(lut_max);
+                let idx = (((0.60 + mag * 0.35).clamp(0.0, 1.0) * lut_max as f64) as usize).min(lut_max);
                 fg = lut[idx];
                 attrs = if mag > 0.46 { 1 } else { 0 };
             } else if mag > 0.64 {
@@ -619,16 +661,16 @@ impl StressTrussAnim {
                 u_load * (1.0 - s)
             };
             let m_dead = 0.05 * 4.0 * s * (1.0 - s);
-            let val = clamp((m_live + m_dead) / 0.30, 0.0, 1.0);
+            let val = ((m_live + m_dead) / 0.30).clamp(0.0, 1.0);
             let px_h = val * plot_h as f64;
             for r_off in 0..plot_h {
                 let ry = fea_top_y + 1 + (plot_h - 1 - r_off);
-                let fill = clamp(px_h - r_off as f64, 0.0, 1.0);
+                let fill = (px_h - r_off as f64).clamp(0.0, 1.0);
                 if fill <= 0.05 {
                     continue;
                 }
                 let g_i = ((fill * 8.0 + 0.5) as usize).clamp(1, 8);
-                let fg = self.comp_lut[(clamp(0.22 + val * 0.78, 0.0, 1.0) * comp_max as f64) as usize];
+                let fg = self.comp_lut[((0.22 + val * 0.78).clamp(0.0, 1.0) * comp_max as f64) as usize];
                 surf.set_glyph(
                     m_x + i,
                     ry,
@@ -669,9 +711,9 @@ impl StressTrussAnim {
             } else {
                 -(r_b / total_r)
             };
-            let mag = clamp(v_val.abs(), 0.0, 1.0);
+            let mag = (v_val.abs()).clamp(0.0, 1.0);
             if v_val >= 0.0 {
-                let fg = self.tens_lut[(clamp(0.28 + mag * 0.72, 0.0, 1.0) * tens_max as f64) as usize];
+                let fg = self.tens_lut[((0.28 + mag * 0.72).clamp(0.0, 1.0) * tens_max as f64) as usize];
                 let h_up = (mag * (mid_row - (fea_top_y + 1)).max(1) as f64).round() as i32;
                 let top_r = (mid_row - h_up.max(1)).max(fea_top_y + 1);
                 for ry in top_r..=mid_row {
@@ -684,7 +726,7 @@ impl StressTrussAnim {
                     );
                 }
             } else {
-                let fg = self.comp_lut[(clamp(0.28 + mag * 0.72, 0.0, 1.0) * comp_max as f64) as usize];
+                let fg = self.comp_lut[((0.28 + mag * 0.72).clamp(0.0, 1.0) * comp_max as f64) as usize];
                 let h_dn = (mag * ((fea_top_y + plot_h) - mid_row).max(1) as f64).round() as i32;
                 let bot_r = (mid_row + h_dn.max(1)).min(fea_top_y + plot_h);
                 for ry in mid_row..=bot_r {
@@ -710,12 +752,12 @@ impl StressTrussAnim {
         surf.set_glyph(vl_x, fea_top_y + fea_h - 1, '▲', Some(self.load_head), 1);
 
         // 3. Real-Time Solver Telemetry & Utilization Card
-        let fos = clamp(250.0 / sigma_mpa.max(18.0), 1.05, 9.99);
-        let util = clamp(sigma_mpa / 250.0, 0.0, 1.0);
+        let fos = (250.0 / sigma_mpa.max(18.0)).clamp(1.05, 9.99);
+        let util = (sigma_mpa / 250.0).clamp(0.0, 1.0);
         let bar_w = (tel_w - 12).min(14).max(8);
         let filled = (util * bar_w as f64).round() as i32;
         let util_fg = if util > 0.55 {
-            self.comp_lut[(clamp(0.35 + util * 0.65, 0.0, 1.0) * comp_max as f64) as usize]
+            self.comp_lut[((0.35 + util * 0.65).clamp(0.0, 1.0) * comp_max as f64) as usize]
         } else {
             self.tens_lut[(tens_max as f64 * 0.8) as usize]
         };
@@ -777,7 +819,7 @@ impl StressTrussAnim {
         t: f64,
         cols: i32,
     ) {
-        let wheel_ch = ['◎', '◐', '◉', '◑'][py_mod_i32((t * 14.0) as i32, 4) as usize];
+        let wheel_ch = ['◎', '◐', '◉', '◑'][((t * 14.0) as i32).rem_euclid(4) as usize];
         let head_fg = self.load_head;
         let body_fg = self.load_mid;
         let cab_fg = self.comp_lut[((self.comp_lut.len() - 1) as f64 * 0.78) as usize];
@@ -809,8 +851,8 @@ impl StressTrussAnim {
             for si in 0..2 {
                 let sy = y_roof - 1 - si;
                 if sy >= 2 {
-                    let drift = -si - py_mod_i32((t * 3.0) as i32, 2);
-                    let sch = ['~', '∿', '·'][py_mod_i32((t * 5.0) as i32 + si, 3) as usize];
+                    let drift = -si - ((t * 3.0) as i32).rem_euclid(2);
+                    let sch = ['~', '∿', '·'][((t * 5.0) as i32 + si).rem_euclid(3) as usize];
                     surf.set_glyph(lx + 2 + drift, sy, sch, Some(self.mid_steel), 2);
                 }
             }
@@ -835,8 +877,8 @@ impl StressTrussAnim {
             for si in 0..2 {
                 let sy = y_roof - 1 - si;
                 if sy >= 2 {
-                    let drift = si + py_mod_i32((t * 3.0) as i32, 2);
-                    let sch = ['~', '∿', '·'][py_mod_i32((t * 5.0) as i32 + si, 3) as usize];
+                    let drift = si + ((t * 3.0) as i32).rem_euclid(2);
+                    let sch = ['~', '∿', '·'][((t * 5.0) as i32 + si).rem_euclid(3) as usize];
                     surf.set_glyph(lx + 9 + drift, sy, sch, Some(self.mid_steel), 2);
                 }
             }
@@ -866,7 +908,7 @@ impl StressTrussAnim {
             surf.set_glyph(load_x, y_wheel, '▼', Some(head_fg), 1);
         }
 
-        let sp = py_mod_i32((t * 12.0) as i32, SPARKLE_GLYPHS.len() as i32);
+        let sp = ((t * 12.0) as i32).rem_euclid(SPARKLE_GLYPHS.len() as i32);
         if sp >= 3 {
             surf.set_glyph(load_x - 1, y_wheel, '✦', Some(head_fg), 1);
             surf.set_glyph(load_x + 1, y_wheel, '·', Some(body_fg), 2);
@@ -882,14 +924,10 @@ impl Animation for StressTrussAnim {
         let cols_i = cols as i32;
         let rows_i = rows as i32;
 
-        if self
-            .cache
-            .as_ref()
-            .map_or(true, |c| c.cols != cols || c.rows != rows)
-        {
-            self.cache = Some(build_layout(cols, rows));
-        }
-        let lc = self.cache.as_ref().unwrap();
+        let lc = match &self.cache {
+            Some(c) if c.cols == cols && c.rows == rows => c,
+            _ => self.cache.insert(build_layout(cols, rows)),
+        };
 
         let comp_max = self.comp_lut.len() - 1;
         let tens_max = self.tens_lut.len() - 1;
@@ -905,16 +943,19 @@ impl Animation for StressTrussAnim {
         let speed_norm = phase_load.sin().abs();
         let vib = 0.045 * speed_norm * (t * 14.0).sin();
 
-        let (r_a, r_b, forces) = solve_pratt_truss(lc.n_bays, lc.h_phys, u_load, 1.0, 0.11);
+        let n_bays = lc.n_bays;
+        let h_phys = lc.h_phys;
+        let inv_ref = 1.0 / lc.f_ref;
+        let (r_a, r_b) =
+            solve_pratt_truss_into(n_bays, h_phys, u_load, 1.0, 0.11, &mut self.forces);
+        let (peak_kind, peak_idx, peak_force) = self.forces.peak;
+        let Some(lc) = self.cache.as_ref() else {
+            return;
+        };
+        let forces = &self.forces;
         let total_load = (r_a + r_b).max(0.01);
         let ra_share = r_a / total_load;
         let rb_share = r_b / total_load;
-        let inv_ref = 1.0 / lc.f_ref;
-
-        let (&(peak_kind, peak_idx), &peak_force) = forces
-            .iter()
-            .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
-            .unwrap();
         let peak_stress_norm = peak_force.abs() * inv_ref;
         let sag_at_load =
             beam_deflection(u_load, u_load) * lc.max_sag + vib * (PI * u_load).sin();
@@ -1042,9 +1083,9 @@ impl Animation for StressTrussAnim {
                     continue;
                 }
                 let dist_load = (wx - load_x).abs() as f64;
-                let refl = clamp(1.0 - dist_load / 14.0, 0.0, 1.0)
+                let refl = (1.0 - dist_load / 14.0).clamp(0.0, 1.0)
                     * if wy == lc.water_top_y { 0.45 } else { 0.22 };
-                let wi = (clamp(comb * (1.0 - depth_w * 0.35), 0.0, 1.0) * water_max as f64) as usize;
+                let wi = ((comb * (1.0 - depth_w * 0.35)).clamp(0.0, 1.0) * water_max as f64) as usize;
                 let base_w = self.water_lut[wi];
                 let fg_w = if refl > 0.08 {
                     lerp_rgb(base_w, self.load_mid, refl)
@@ -1094,8 +1135,8 @@ impl Animation for StressTrussAnim {
             let share = if is_left { ra_share } else { rb_share };
             let base_c = self.pier_lut[(pc.density * pier_max as f64) as usize];
             if pc.y == lc.pier_top_y {
-                let warm_c = self.comp_lut[(clamp(share, 0.0, 1.0) * comp_max as f64) as usize];
-                let fg = lerp_rgb(base_c, warm_c, clamp(share * 0.65, 0.0, 1.0));
+                let warm_c = self.comp_lut[(share.clamp(0.0, 1.0) * comp_max as f64) as usize];
+                let fg = lerp_rgb(base_c, warm_c, (share * 0.65).clamp(0.0, 1.0));
                 surf.set_glyph(pc.x, pc.y, pc.ch, Some(fg), 0);
             } else {
                 surf.set_glyph(pc.x, pc.y, pc.ch, Some(base_c), pc.attrs);
@@ -1105,12 +1146,12 @@ impl Animation for StressTrussAnim {
         // Steel pin (left) & roller (right) bearings + dynamic upward reaction vector arrows
         let left_plate_fg = lerp_rgb(
             self.mid_steel,
-            self.comp_lut[(clamp(ra_share * 1.1, 0.0, 1.0) * comp_max as f64) as usize],
+            self.comp_lut[((ra_share * 1.1).clamp(0.0, 1.0) * comp_max as f64) as usize],
             0.62,
         );
         let right_plate_fg = lerp_rgb(
             self.mid_steel,
-            self.comp_lut[(clamp(rb_share * 1.1, 0.0, 1.0) * comp_max as f64) as usize],
+            self.comp_lut[((rb_share * 1.1).clamp(0.0, 1.0) * comp_max as f64) as usize],
             0.62,
         );
 
@@ -1237,7 +1278,7 @@ impl Animation for StressTrussAnim {
                 y0,
                 x1,
                 y1,
-                forces[&(MemberKind::Bot, i)] * inv_ref,
+                forces.get(MemberKind::Bot, i) * inv_ref,
                 flow_dir,
                 t,
                 10 + i as i32,
@@ -1257,7 +1298,7 @@ impl Animation for StressTrussAnim {
                 y0,
                 x1,
                 y1,
-                forces[&(MemberKind::Top, i)] * inv_ref,
+                forces.get(MemberKind::Top, i) * inv_ref,
                 flow_dir,
                 t,
                 30 + i as i32,
@@ -1272,7 +1313,7 @@ impl Animation for StressTrussAnim {
             top_nodes[1].1,
             bot_nodes[0].0,
             bot_nodes[0].1,
-            forces[&(MemberKind::EndL, 0)] * inv_ref,
+            forces.get(MemberKind::EndL, 0) * inv_ref,
             1,
             t,
             51,
@@ -1285,7 +1326,7 @@ impl Animation for StressTrussAnim {
             top_nodes[lc.n_bays - 1].1,
             bot_nodes[lc.n_bays].0,
             bot_nodes[lc.n_bays].1,
-            forces[&(MemberKind::EndR, lc.n_bays - 1)] * inv_ref,
+            forces.get(MemberKind::EndR, lc.n_bays - 1) * inv_ref,
             1,
             t,
             52,
@@ -1296,7 +1337,7 @@ impl Animation for StressTrussAnim {
         for i in 1..lc.n_bays {
             let (bx_n, by_n) = bot_nodes[i];
             let (tx_n, ty_n) = top_nodes[i];
-            let f_v = forces[&(MemberKind::Vert, i)] * inv_ref;
+            let f_v = forces.get(MemberKind::Vert, i) * inv_ref;
             let flow_dir = if f_v < 0.0 { 1 } else { -1 };
             self.draw_member(
                 surf,
@@ -1316,7 +1357,7 @@ impl Animation for StressTrussAnim {
         for i in 1..mid {
             let (tx_n, ty_n) = top_nodes[i];
             let (bx_n, by_n) = bot_nodes[i + 1];
-            let f_d = forces[&(MemberKind::DiagL, i)] * inv_ref;
+            let f_d = forces.get(MemberKind::DiagL, i) * inv_ref;
             let flow_dir = if f_d >= 0.0 { -1 } else { 1 };
             self.draw_member(
                 surf,
@@ -1336,7 +1377,7 @@ impl Animation for StressTrussAnim {
         for i in (mid + 1)..lc.n_bays {
             let (tx_n, ty_n) = top_nodes[i];
             let (bx_n, by_n) = bot_nodes[i - 1];
-            let f_d = forces[&(MemberKind::DiagR, i)] * inv_ref;
+            let f_d = forces.get(MemberKind::DiagR, i) * inv_ref;
             let flow_dir = if f_d >= 0.0 { -1 } else { 1 };
             self.draw_member(
                 surf,
@@ -1354,27 +1395,24 @@ impl Animation for StressTrussAnim {
         }
 
         // 4. Riveted Gusset Joint Plates
+        let pick_peak = |acc: f64, val: f64| if val.abs() > acc.abs() { val } else { acc };
         for i in 0..=lc.n_bays {
             let (bx_n, by_n) = bot_nodes[i];
-            let mut incident = Vec::new();
+            let mut peak = 0.0_f64;
             if i < lc.n_bays {
-                incident.push(forces[&(MemberKind::Bot, i)] * inv_ref);
+                peak = pick_peak(peak, forces.get(MemberKind::Bot, i) * inv_ref);
             }
             if i > 0 {
-                incident.push(forces[&(MemberKind::Bot, i - 1)] * inv_ref);
+                peak = pick_peak(peak, forces.get(MemberKind::Bot, i - 1) * inv_ref);
             }
             if i > 0 && i < lc.n_bays {
-                incident.push(forces[&(MemberKind::Vert, i)] * inv_ref);
+                peak = pick_peak(peak, forces.get(MemberKind::Vert, i) * inv_ref);
             }
             if i == 0 {
-                incident.push(forces[&(MemberKind::EndL, 0)] * inv_ref);
+                peak = pick_peak(peak, forces.get(MemberKind::EndL, 0) * inv_ref);
             } else if i == lc.n_bays {
-                incident.push(forces[&(MemberKind::EndR, lc.n_bays - 1)] * inv_ref);
+                peak = pick_peak(peak, forces.get(MemberKind::EndR, lc.n_bays - 1) * inv_ref);
             }
-            let peak = incident
-                .into_iter()
-                .max_by(|a, b| a.abs().total_cmp(&b.abs()))
-                .unwrap_or(0.0);
             let (fg, attrs, mag) = self.stress_style(peak);
             let node_ch = if i == 0 || i == lc.n_bays {
                 '◆'
@@ -1408,22 +1446,18 @@ impl Animation for StressTrussAnim {
         };
         for i in 1..lc.n_bays {
             let (tx_n, ty_n) = top_nodes[i];
-            let mut incident_t = vec![forces[&(MemberKind::Vert, i)] * inv_ref];
+            let mut peak_t = forces.get(MemberKind::Vert, i) * inv_ref;
             if i < lc.n_bays - 1 {
-                incident_t.push(forces[&(MemberKind::Top, i)] * inv_ref);
+                peak_t = pick_peak(peak_t, forces.get(MemberKind::Top, i) * inv_ref);
             }
             if i > 1 {
-                incident_t.push(forces[&(MemberKind::Top, i - 1)] * inv_ref);
+                peak_t = pick_peak(peak_t, forces.get(MemberKind::Top, i - 1) * inv_ref);
             }
             if i == 1 {
-                incident_t.push(forces[&(MemberKind::EndL, 0)] * inv_ref);
+                peak_t = pick_peak(peak_t, forces.get(MemberKind::EndL, 0) * inv_ref);
             } else if i == lc.n_bays - 1 {
-                incident_t.push(forces[&(MemberKind::EndR, lc.n_bays - 1)] * inv_ref);
+                peak_t = pick_peak(peak_t, forces.get(MemberKind::EndR, lc.n_bays - 1) * inv_ref);
             }
-            let peak_t = incident_t
-                .into_iter()
-                .max_by(|a, b| a.abs().total_cmp(&b.abs()))
-                .unwrap_or(0.0);
             let (fg_t, attrs_t, mag_t) = self.stress_style(peak_t);
             let node_ch_t = if mag_t > 0.68 { '◆' } else { '◎' };
             surf.set_glyph(
@@ -1503,7 +1537,7 @@ impl Animation for StressTrussAnim {
     }
 }
 
-pub fn build(palette: &str, _opts: &AirflowOpts) -> Result<Box<dyn Animation>, String> {
+pub fn build(palette: &str, _opts: &AirflowOpts) -> Result<Box<dyn Animation>, AnimError> {
     let spec = palette_spec(palette);
     let comp_lut = build_oklab_lut(&spec.comp, 64);
     let tens_lut = build_oklab_lut(&spec.tens, 64);
@@ -1534,5 +1568,6 @@ pub fn build(palette: &str, _opts: &AirflowOpts) -> Result<Box<dyn Animation>, S
         load_head,
         load_mid,
         cache: None,
+        forces: TrussForces::default(),
     }))
 }

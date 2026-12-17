@@ -3,7 +3,7 @@ use crate::math::Rng64;
 use crate::surface::{Surface, SurfaceWidget};
 use crossterm::{
     event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
-    terminal::{self, ClearType},
+    terminal,
 };
 use ratatui::{
     backend::{Backend, ClearType as BackendClearType, CrosstermBackend, WindowSize},
@@ -22,12 +22,15 @@ use std::{
 
 static STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
 static SIGNAL_INIT: Once = Once::new();
+static PANIC_HOOK_INIT: Once = Once::new();
 static ACTIVE_KITTY_CLEANUP: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
+#[cfg(unix)]
 extern "C" fn handle_stop_signal(_sig: libc::c_int) {
     STOP_REQUESTED.store(true, Ordering::SeqCst);
 }
 
+#[cfg(unix)]
 pub fn install_signal_handlers() {
     SIGNAL_INIT.call_once(|| unsafe {
         let mut sa: libc::sigaction = std::mem::zeroed();
@@ -37,6 +40,11 @@ pub fn install_signal_handlers() {
         libc::sigaction(libc::SIGINT, &sa, std::ptr::null_mut());
         libc::sigaction(libc::SIGTERM, &sa, std::ptr::null_mut());
     });
+}
+
+#[cfg(not(unix))]
+pub fn install_signal_handlers() {
+    SIGNAL_INIT.call_once(|| {});
 }
 
 pub fn stop_requested() -> bool {
@@ -70,6 +78,7 @@ pub struct SyncFrameWriter {
 struct SyncFrameInner {
     buf: Vec<u8>,
     pending_graphics: Vec<u8>,
+    payload: Vec<u8>,
 }
 
 impl SyncFrameWriter {
@@ -78,49 +87,52 @@ impl SyncFrameWriter {
             inner: Arc::new(Mutex::new(SyncFrameInner {
                 buf: Vec::with_capacity(16 * 1024),
                 pending_graphics: Vec::new(),
+                payload: Vec::with_capacity(16 * 1024),
             })),
         }
     }
 
     pub fn set_pending_graphics(&self, graphics: Vec<u8>) {
-        if let Ok(mut guard) = self.inner.lock() {
-            guard.pending_graphics = graphics;
-        }
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.pending_graphics = graphics;
     }
 
     pub fn finish_frame(&self) -> io::Result<usize> {
-        let payload = {
-            let mut guard = self.inner.lock().unwrap();
-            let has_cells = !guard.buf.is_empty();
-            let has_gfx = !guard.pending_graphics.is_empty();
-            if !has_cells && !has_gfx {
-                return Ok(0);
-            }
-            let mut payload =
-                Vec::with_capacity(guard.buf.len() + guard.pending_graphics.len() + 24);
-            payload.extend_from_slice(b"\x1b[?2026h");
-            payload.extend_from_slice(&guard.buf);
-            if has_gfx {
-                payload.extend_from_slice(&guard.pending_graphics);
-                guard.pending_graphics.clear();
-            }
-            payload.extend_from_slice(b"\x1b[?2026l");
-            guard.buf.clear();
-            payload
-        };
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let has_cells = !guard.buf.is_empty();
+        let has_gfx = !guard.pending_graphics.is_empty();
+        if !has_cells && !has_gfx {
+            return Ok(0);
+        }
 
+        let SyncFrameInner {
+            buf,
+            pending_graphics,
+            payload,
+        } = &mut *guard;
+
+        payload.clear();
+        payload.extend_from_slice(b"\x1b[?2026h");
+        payload.extend_from_slice(buf);
+        if has_gfx {
+            payload.extend_from_slice(pending_graphics);
+            pending_graphics.clear();
+        }
+        payload.extend_from_slice(b"\x1b[?2026l");
+        buf.clear();
+
+        let len = payload.len();
         let mut out = io::stdout().lock();
-        out.write_all(&payload)?;
+        out.write_all(payload)?;
         out.flush()?;
-        Ok(payload.len())
+        Ok(len)
     }
 }
 
 impl Write for SyncFrameWriter {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        if let Ok(mut guard) = self.inner.lock() {
-            guard.buf.extend_from_slice(data);
-        }
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.buf.extend_from_slice(data);
         Ok(data.len())
     }
 
@@ -139,6 +151,7 @@ fn write_restore_sequences() {
     let _ = out.flush();
 }
 
+#[cfg(unix)]
 fn query_fd_window_size() -> Option<WindowSize> {
     for fd in [libc::STDOUT_FILENO, libc::STDIN_FILENO, libc::STDERR_FILENO] {
         unsafe {
@@ -157,6 +170,11 @@ fn query_fd_window_size() -> Option<WindowSize> {
             }
         }
     }
+    None
+}
+
+#[cfg(not(unix))]
+fn query_fd_window_size() -> Option<WindowSize> {
     None
 }
 
@@ -246,12 +264,14 @@ impl TerminalSession {
         install_signal_handlers();
         reset_stop_flag();
 
-        let default_hook = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            let _ = terminal::disable_raw_mode();
-            write_restore_sequences();
-            default_hook(info);
-        }));
+        PANIC_HOOK_INIT.call_once(|| {
+            let default_hook = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                let _ = terminal::disable_raw_mode();
+                write_restore_sequences();
+                default_hook(info);
+            }));
+        });
 
         let raw_enabled = if io::stdin().is_terminal() {
             terminal::enable_raw_mode().is_ok()
@@ -357,7 +377,9 @@ pub fn run_fullscreen_animation(
         }
 
         anim.render(&mut surface, t, dt);
-        set_active_kitty_cleanup(surface.graphics_cleanup().to_vec());
+        if let Some(cleanup) = surface.take_cleanup_if_dirty() {
+            set_active_kitty_cleanup(cleanup);
+        }
         let graphics = surface.take_graphics();
 
         session.terminal.draw(|frame| {
@@ -490,6 +512,5 @@ pub fn run_shuffle_session(
             }
         }
     }
-    let _ = ClearType::All;
     Ok(())
 }

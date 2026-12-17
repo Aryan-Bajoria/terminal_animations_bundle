@@ -1,11 +1,11 @@
 use anim_core::tui::{StudioMode, StudioState};
-use anim_core::{AirflowOpts, AnimationMeta, Surface};
+use anim_core::{AirflowOpts, AnimationMeta, RenderMode, Surface};
 use ratatui::{backend::TestBackend, Terminal};
 
 fn audit_animation(meta: &AnimationMeta, braille: bool) {
     let mut opts = AirflowOpts::default();
     if braille {
-        opts.render = Some("braille".to_string());
+        opts.render = Some(RenderMode::Braille);
     }
     let mut anim = (meta.build)(meta.default_palette(), &opts)
         .unwrap_or_else(|e| panic!("failed to build {} (braille={}): {}", meta.slug, braille, e));

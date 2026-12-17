@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::f64::consts::TAU;
 
 use anim_core::{
-    braille_char, clamp, hash2d, lerp_rgb, py_mod_f64, py_mod_i32, scale_rgb, AnimCell, Rgb,
+    braille_char, hash2d, lerp_rgb, scale_rgb, AnimCell, Rgb,
     Surface, BRAILLE_BIT, EMPTY_CELL,
 };
 
@@ -480,7 +480,7 @@ impl View {
                 let n = (dx.abs().max(dy.abs()) as usize) + 1;
                 let speed = line[a].3;
                 let wk = line[a].4;
-                let ci = 2 * (clamp((speed - 0.2) / 1.2, 0.0, 1.0) * maxi as f64) as usize;
+                let ci = 2 * (((speed - 0.2) / 1.2).clamp(0.0, 1.0) * maxi as f64) as usize;
                 let active = (speed - 1.0).abs() > 0.09 || wk > 0.10;
                 let dz = pb.2 - pa.2;
                 let end_i = if a == line.len() - 2 { n + 1 } else { n };
@@ -537,7 +537,7 @@ impl View {
                     bins.push(bins.last().copied().unwrap_or(0));
                 } else {
                     let raw_bin = ((ty as f64).atan2(tx as f64) / ang).round() as i32;
-                    bins.push(py_mod_i32(raw_bin, ARROW_BINS as i32) as usize);
+                    bins.push(raw_bin.rem_euclid(ARROW_BINS as i32) as usize);
                 }
             }
             lines.push(LineData {
@@ -664,7 +664,7 @@ impl View {
         for (li, line) in self.lines.iter().enumerate() {
             let total = *line.cum.last().unwrap_or(&0.0);
             let n = line.cum.len();
-            let mut pos = py_mod_f64(t * speed + line.phase, spacing);
+            let mut pos = (t * speed + line.phase).rem_euclid(spacing);
             while pos < total {
                 let s = line.cum.partition_point(|&v| v < pos);
                 if s >= n {

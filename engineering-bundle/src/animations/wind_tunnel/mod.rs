@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anim_core::{
-    build_oklab_lut, clamp, py_mod_f64, py_mod_i32, AirflowOpts, Animation, AnimationMeta,
-    KeyAction, Rgb, Surface,
+    build_oklab_lut, AirflowOpts, AnimError, Animation, AnimationMeta,
+    KeyAction, RenderMode, Rgb, Surface, UpAxis,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -37,8 +37,6 @@ pub const META: AnimationMeta = AnimationMeta {
     controls_hint: "↑↓←→ orbit · [/] yaw · +/- zoom · m model · r mode",
     build,
 };
-
-const RENDER_MODES: [&str; 4] = ["auto", "pixels", "halfblock", "braille"];
 
 const CFD_SURFACE: [Rgb; 7] = [
     (65, 62, 202),
@@ -189,17 +187,17 @@ enum ActiveView {
     Text(View),
 }
 
-type ViewKey = ((usize, usize), u64, u64, u64, &'static str, (ModelSource, i32));
+type ViewKey = ((usize, usize), u64, u64, u64, RenderMode, (ModelSource, i32));
 
 struct Tunnel {
     canvas: Option<KittyCanvas>,
     resize_epoch: u64,
-    modes: Vec<&'static str>,
+    modes: Vec<RenderMode>,
     surface_lut: Vec<Rgb>,
     stream_lut: Vec<Rgb>,
     frame: Rgb,
-    mode: &'static str,
-    up: Option<String>,
+    mode: RenderMode,
+    up: Option<UpAxis>,
     sources: Vec<ModelSource>,
     index: usize,
     mesh: Arc<Mesh>,
@@ -222,42 +220,32 @@ impl Tunnel {
     fn new(
         palette: &str,
         model: Option<&str>,
-        render_mode: &str,
-        up: Option<&str>,
-    ) -> Result<Self, String> {
-        if !RENDER_MODES.contains(&render_mode) {
-            return Err(format!(
-                "unknown render mode {render_mode:?} (use {})",
-                RENDER_MODES.join(", ")
-            ));
-        }
+        render_mode: RenderMode,
+        up: Option<UpAxis>,
+    ) -> Result<Self, AnimError> {
         let canvas = if kitty::available() {
             Some(KittyCanvas::new())
         } else {
             None
         };
-        if render_mode == "pixels" && canvas.is_none() {
-            return Err(
+        if render_mode == RenderMode::Pixels && canvas.is_none() {
+            return Err(AnimError::InvalidOption(
                 "native pixels require a Kitty-graphics terminal with color enabled; use --render halfblock or braille"
                     .to_string(),
-            );
+            ));
         }
-        let modes: Vec<&'static str> = if canvas.is_some() {
-            vec!["pixels", "halfblock", "braille"]
+        let modes: Vec<RenderMode> = if canvas.is_some() {
+            vec![RenderMode::Pixels, RenderMode::Halfblock, RenderMode::Braille]
         } else {
-            vec!["halfblock", "braille"]
+            vec![RenderMode::Halfblock, RenderMode::Braille]
         };
         let (surface, stream, frame) = palette_defs(palette);
         let surface_lut = build_oklab_lut(surface, 64);
         let stream_lut = build_oklab_lut(stream, 64);
-        let mode = if render_mode == "auto" {
+        let mode = if render_mode == RenderMode::Auto {
             modes[0]
         } else {
-            RENDER_MODES
-                .iter()
-                .copied()
-                .find(|&m| m == render_mode)
-                .unwrap_or(modes[0])
+            render_mode
         };
 
         let mut sources: Vec<ModelSource> = PRESET_NAMES
@@ -279,8 +267,7 @@ impl Tunnel {
             None => ModelSource::Preset("wing".to_string()),
         };
 
-        let up_owned = up.map(|s| s.to_string());
-        let (mesh, on_floor) = Self::load_source(&source, up_owned.as_deref())?;
+        let (mesh, on_floor) = Self::load_source(&source, up)?;
         if !sources.contains(&source) {
             sources.push(source.clone());
         }
@@ -294,7 +281,7 @@ impl Tunnel {
             stream_lut,
             frame,
             mode,
-            up: up_owned,
+            up,
             sources,
             index,
             mesh: Arc::new(mesh),
@@ -314,16 +301,16 @@ impl Tunnel {
         })
     }
 
-    fn load_source(source: &ModelSource, up: Option<&str>) -> Result<(Mesh, bool), String> {
+    fn load_source(source: &ModelSource, up: Option<UpAxis>) -> Result<(Mesh, bool), AnimError> {
         match source {
             ModelSource::File(path) => {
-                let loaded = load_model_file(path, up)?;
+                let loaded = load_model_file(path, up.map(UpAxis::as_str))?;
                 let prepped = prepare(&loaded, true, 0.0)?;
                 Ok((prepped, true))
             }
             ModelSource::Preset(name) => {
                 let (factory, on_floor) = get_preset(name)
-                    .ok_or_else(|| format!("unknown model preset {name:?}"))?;
+                    .ok_or_else(|| AnimError::InvalidOption(format!("unknown model preset {name:?}")))?;
                 let prepped = prepare(&factory(), on_floor, 0.0)?;
                 Ok((prepped, on_floor))
             }
@@ -337,7 +324,7 @@ impl Tunnel {
         let mut idx = (self.index + 1) % self.sources.len();
         loop {
             let source = self.sources[idx].clone();
-            match Self::load_source(&source, self.up.as_deref()) {
+            match Self::load_source(&source, self.up) {
                 Ok((mesh, on_floor)) => {
                     if let ModelSource::File(_) = source {
                         self.flows.retain(|(k, _)| k.0 != source);
@@ -366,7 +353,7 @@ impl Tunnel {
         &self,
         surf: &mut Surface,
         flow: &Flow,
-        mode: &str,
+        mode: RenderMode,
         t: f64,
         size: (usize, usize),
     ) {
@@ -376,9 +363,9 @@ impl Tunnel {
 
         let status = if self.paused {
             "PAUSED".to_string()
-        } else if mode == "pixels" {
+        } else if mode == RenderMode::Pixels {
             format!("HD {}×{}", size.0, size.1)
-        } else if mode == "braille" {
+        } else if mode == RenderMode::Braille {
             "BRAILLE".to_string()
         } else if surf.truecolor {
             "TRUECOLOR".to_string()
@@ -481,9 +468,9 @@ impl Animation for Tunnel {
 
         let flow_key = (self.sources[self.index].clone(), self.yaw);
         let mode = if surf.no_color {
-            "braille"
-        } else if surf.is_preview && self.mode == "pixels" {
-            "halfblock"
+            RenderMode::Braille
+        } else if surf.is_preview && self.mode == RenderMode::Pixels {
+            RenderMode::Halfblock
         } else {
             self.mode
         };
@@ -494,8 +481,8 @@ impl Animation for Tunnel {
             }
         }
 
-        let size = if mode == "pixels" {
-            kitty::pixel_size(libc::STDOUT_FILENO, surf.cols, surf.rows)
+        let size = if mode == RenderMode::Pixels {
+            kitty::pixel_size(surf.cols, surf.rows)
         } else {
             (surf.cols, surf.rows)
         };
@@ -532,7 +519,7 @@ impl Animation for Tunnel {
         };
 
         if self.view.is_none() || self.view_key.as_ref() != Some(&view_key) {
-            if mode == "pixels" {
+            if mode == RenderMode::Pixels {
                 self.view = Some(ActiveView::Pixels(PixelView::new(
                     &mesh,
                     &flow,
@@ -555,7 +542,7 @@ impl Animation for Tunnel {
                     self.az,
                     self.el,
                     self.zoom,
-                    mode,
+                    mode.as_str(),
                     &self.surface_lut,
                     &self.stream_lut,
                     self.frame,
@@ -598,11 +585,11 @@ impl Animation for Tunnel {
         match key.code {
             KeyCode::Char('q') | KeyCode::Char('Q') | KeyCode::Esc => None,
             KeyCode::Left => {
-                self.az = py_mod_f64(self.az - 15.0, 360.0);
+                self.az = (self.az - 15.0).rem_euclid(360.0);
                 Some(KeyAction::Handled)
             }
             KeyCode::Right => {
-                self.az = py_mod_f64(self.az + 15.0, 360.0);
+                self.az = (self.az + 15.0).rem_euclid(360.0);
                 Some(KeyAction::Handled)
             }
             KeyCode::Up => {
@@ -614,19 +601,19 @@ impl Animation for Tunnel {
                 Some(KeyAction::Handled)
             }
             KeyCode::Char('+') | KeyCode::Char('=') => {
-                self.zoom = clamp(self.zoom * 1.15, 0.5, 2.5);
+                self.zoom = (self.zoom * 1.15).clamp(0.5, 2.5);
                 Some(KeyAction::Handled)
             }
             KeyCode::Char('-') | KeyCode::Char('_') => {
-                self.zoom = clamp(self.zoom / 1.15, 0.5, 2.5);
+                self.zoom = (self.zoom / 1.15).clamp(0.5, 2.5);
                 Some(KeyAction::Handled)
             }
             KeyCode::Char('[') => {
-                self.yaw = py_mod_i32(self.yaw - 90, 360);
+                self.yaw = (self.yaw - 90).rem_euclid(360);
                 Some(KeyAction::Handled)
             }
             KeyCode::Char(']') => {
-                self.yaw = py_mod_i32(self.yaw + 90, 360);
+                self.yaw = (self.yaw + 90).rem_euclid(360);
                 Some(KeyAction::Handled)
             }
             KeyCode::Char('m') | KeyCode::Char('M') => {
@@ -648,12 +635,12 @@ impl Animation for Tunnel {
     }
 }
 
-pub fn build(palette: &str, opts: &AirflowOpts) -> Result<Box<dyn Animation>, String> {
+pub fn build(palette: &str, opts: &AirflowOpts) -> Result<Box<dyn Animation>, AnimError> {
     let tunnel = Tunnel::new(
         palette,
         opts.model.as_deref(),
-        opts.render.as_deref().unwrap_or("auto"),
-        opts.up.as_deref(),
+        opts.render.unwrap_or_default(),
+        opts.up,
     )?;
     Ok(Box::new(tunnel))
 }
@@ -667,10 +654,10 @@ mod tests {
     fn presets_and_render_modes_work() {
         for preset in PRESET_NAMES {
             for pal in META.palettes {
-                for mode in ["halfblock", "braille"] {
+                for mode in [RenderMode::Halfblock, RenderMode::Braille] {
                     let opts = AirflowOpts {
                         model: Some(preset.to_string()),
-                        render: Some(mode.to_string()),
+                        render: Some(mode),
                         up: None,
                     };
                     let mut anim = build(pal, &opts).expect("build preset");
@@ -713,7 +700,7 @@ mod tests {
     fn key_controls_handle_navigation_and_leave_quit() {
         let opts = AirflowOpts {
             model: Some("wing".to_string()),
-            render: Some("halfblock".to_string()),
+            render: Some(RenderMode::Halfblock),
             up: None,
         };
         let mut anim = build("cfd", &opts).unwrap();

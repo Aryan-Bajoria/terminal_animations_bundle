@@ -39,20 +39,32 @@ pub fn available() -> bool {
         || matches!(term_prog.as_str(), "kitty" | "ghostty")
 }
 
-pub fn pixel_size(fd: libc::c_int, cols: usize, rows: usize) -> (usize, usize) {
-    let (mut cw, mut ch) = FALLBACK_CELL;
+#[cfg(unix)]
+fn query_cell_pixels() -> (f64, f64) {
     unsafe {
         let mut ws: libc::winsize = std::mem::zeroed();
-        if libc::ioctl(fd, libc::TIOCGWINSZ, &mut ws) == 0
+        if libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut ws) == 0
             && ws.ws_col > 0
             && ws.ws_row > 0
             && ws.ws_xpixel > 0
             && ws.ws_ypixel > 0
         {
-            cw = ws.ws_xpixel as f64 / ws.ws_col as f64;
-            ch = ws.ws_ypixel as f64 / ws.ws_row as f64;
+            return (
+                ws.ws_xpixel as f64 / ws.ws_col as f64,
+                ws.ws_ypixel as f64 / ws.ws_row as f64,
+            );
         }
     }
+    FALLBACK_CELL
+}
+
+#[cfg(not(unix))]
+fn query_cell_pixels() -> (f64, f64) {
+    FALLBACK_CELL
+}
+
+pub fn pixel_size(cols: usize, rows: usize) -> (usize, usize) {
+    let (cw, ch) = query_cell_pixels();
     let w = cols.max(1) as f64 * cw;
     let h = rows.saturating_sub(2).max(1) as f64 * ch;
     let scale = 1.0_f64.min(MAX_W / w).min(MAX_H / h);
@@ -173,8 +185,7 @@ impl KittyCanvas {
         let mut force_overlay = false;
         if self.view_id != Some(view.id) {
             let (w, h) = (view.width, view.height);
-            let backdrop = view.rgba.clone();
-            body.extend_from_slice(&self.swap(0, w, h, &backdrop, cols, interior));
+            body.extend_from_slice(&self.swap(0, w, h, &view.rgba, cols, interior));
             self.view_id = Some(view.id);
             force_overlay = true;
         } else if self.place_key != Some(key) {
@@ -186,8 +197,8 @@ impl KittyCanvas {
         if force_overlay || self.last_t != Some(t) {
             let ov_w = view.ov_width;
             let ov_h = view.ov_height;
-            let ov_bytes = view.overlay(t).to_vec();
-            body.extend_from_slice(&self.swap(1, ov_w, ov_h, &ov_bytes, cols, interior));
+            let ov_bytes = view.overlay(t);
+            body.extend_from_slice(&self.swap(1, ov_w, ov_h, ov_bytes, cols, interior));
             self.last_t = Some(t);
         }
         if body.is_empty() {

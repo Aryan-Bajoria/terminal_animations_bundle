@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 
 use anim_core::{
-    build_oklab_lut, clamp, py_mod_f64, py_mod_i32, AirflowOpts, Animation, AnimationMeta, Rgb,
+    build_oklab_lut, AirflowOpts, AnimError, Animation, AnimationMeta, Rgb,
     Surface,
 };
 
@@ -60,47 +60,88 @@ fn palette_spec(palette: &str) -> PaletteSpec {
     }
 }
 
-fn op_sym(op: &str) -> char {
-    match op {
-        "ADD" => '+',
-        "SUB" => '-',
-        "XOR" => '⊕',
-        "AND" => '&',
-        "OR" => '|',
-        "SHL" => '«',
-        _ => '↻',
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Opcode {
+    Add,
+    Sub,
+    Xor,
+    And,
+    Or,
+    Shl,
+    Rol,
+}
+
+impl Opcode {
+    const fn sym(self) -> char {
+        match self {
+            Self::Add => '+',
+            Self::Sub => '-',
+            Self::Xor => '⊕',
+            Self::And => '&',
+            Self::Or => '|',
+            Self::Shl => '«',
+            Self::Rol => '↻',
+        }
+    }
+
+    const fn code(self) -> u8 {
+        match self {
+            Self::Add => 0b001,
+            Self::Sub => 0b010,
+            Self::Xor => 0b011,
+            Self::And => 0b100,
+            Self::Or => 0b101,
+            Self::Shl => 0b110,
+            Self::Rol => 0b111,
+        }
+    }
+
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Add => "ADD",
+            Self::Sub => "SUB",
+            Self::Xor => "XOR",
+            Self::And => "AND",
+            Self::Or => "OR",
+            Self::Shl => "SHL",
+            Self::Rol => "ROL",
+        }
     }
 }
 
-fn op_code(op: &str) -> u8 {
-    match op {
-        "ADD" => 0b001,
-        "SUB" => 0b010,
-        "XOR" => 0b011,
-        "AND" => 0b100,
-        "OR" => 0b101,
-        "SHL" => 0b110,
-        _ => 0b111,
+impl std::fmt::Display for Opcode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
-const PROGRAM: [(&str, usize, usize, usize); 16] = [
-    ("ADD", 2, 0, 1),
-    ("XOR", 3, 2, 1),
-    ("SHL", 1, 3, 0),
-    ("SUB", 0, 2, 3),
-    ("AND", 2, 0, 1),
-    ("OR", 3, 2, 0),
-    ("ADD", 1, 3, 2),
-    ("ROL", 0, 1, 3),
-    ("XOR", 2, 0, 3),
-    ("ADD", 3, 1, 2),
-    ("SUB", 1, 3, 0),
-    ("AND", 0, 1, 2),
-    ("OR", 2, 0, 3),
-    ("SHL", 3, 2, 1),
-    ("ADD", 0, 3, 1),
-    ("XOR", 1, 0, 2),
+#[inline]
+fn nibble_bits(val: u8) -> [char; 4] {
+    [
+        if (val & 0b1000) != 0 { '1' } else { '0' },
+        if (val & 0b0100) != 0 { '1' } else { '0' },
+        if (val & 0b0010) != 0 { '1' } else { '0' },
+        if (val & 0b0001) != 0 { '1' } else { '0' },
+    ]
+}
+
+const PROGRAM: [(Opcode, usize, usize, usize); 16] = [
+    (Opcode::Add, 2, 0, 1),
+    (Opcode::Xor, 3, 2, 1),
+    (Opcode::Shl, 1, 3, 0),
+    (Opcode::Sub, 0, 2, 3),
+    (Opcode::And, 2, 0, 1),
+    (Opcode::Or, 3, 2, 0),
+    (Opcode::Add, 1, 3, 2),
+    (Opcode::Rol, 0, 1, 3),
+    (Opcode::Xor, 2, 0, 3),
+    (Opcode::Add, 3, 1, 2),
+    (Opcode::Sub, 1, 3, 0),
+    (Opcode::And, 0, 1, 2),
+    (Opcode::Or, 2, 0, 3),
+    (Opcode::Shl, 3, 2, 1),
+    (Opcode::Add, 0, 3, 1),
+    (Opcode::Xor, 1, 0, 2),
 ];
 
 #[derive(Clone, Copy)]
@@ -140,7 +181,7 @@ enum RoleColor {
 #[derive(Clone)]
 struct StepState {
     pc: u8,
-    op: &'static str,
+    op: Opcode,
     rd: usize,
     rs1: usize,
     rs2: usize,
@@ -173,7 +214,7 @@ fn build_trace_program() -> Vec<StepState> {
         let mut res: u8;
 
         match op {
-            "ADD" => {
+            Opcode::Add => {
                 let mut c = 0u8;
                 for bit in 0..4 {
                     let ab = (a >> bit) & 1;
@@ -190,7 +231,7 @@ fn build_trace_program() -> Vec<StepState> {
                     0
                 };
             }
-            "SUB" => {
+            Opcode::Sub => {
                 res = a.wrapping_sub(b) & 0xF;
                 carry = if a >= b { 1 } else { 0 };
                 ovf = if ((a ^ b) & (a ^ res) & 0x8) != 0 {
@@ -206,34 +247,34 @@ fn build_trace_program() -> Vec<StepState> {
                     };
                 }
             }
-            "XOR" => {
+            Opcode::Xor => {
                 res = (a ^ b) & 0xF;
             }
-            "AND" => {
+            Opcode::And => {
                 res = (a & b) & 0xF;
             }
-            "OR" => {
+            Opcode::Or => {
                 res = (a | b) & 0xF;
             }
-            "SHL" => {
+            Opcode::Shl => {
                 carry = (a >> 3) & 1;
                 res = ((a << 1) | (b & 1)) & 0xF;
                 c_out = [carry, (a >> 2) & 1, (a >> 1) & 1, a & 1];
             }
-            _ => {
+            Opcode::Rol => {
                 carry = (a >> 3) & 1;
                 res = ((a << 1) | carry) & 0xF;
                 c_out = [carry, (a >> 2) & 1, (a >> 1) & 1, a & 1];
             }
         }
 
-        if res == 0 && op != "SUB" && op != "AND" {
+        if res == 0 && !matches!(op, Opcode::Sub | Opcode::And) {
             res = ((a ^ 0b0101) + 1) & 0xF;
         }
 
         let zero = if res == 0 { 1 } else { 0 };
         let neg = (res >> 3) & 1;
-        let inst_word = ((op_code(op) & 0x7) << 5)
+        let inst_word = ((op.code() & 0x7) << 5)
             | (((rd as u8) & 0x3) << 3)
             | (((rs1 as u8) & 0x3) << 1)
             | ((rs2 as u8) & 1);
@@ -1273,14 +1314,16 @@ impl Animation for PcbTracesAnim {
         let cols = surf.cols;
         let rows = surf.rows;
 
-        if self
-            .cached_layout
-            .as_ref()
-            .map_or(true, |l| l.cols != cols || l.rows != rows)
-        {
+        let needs_rebuild = match &self.cached_layout {
+            Some(l) => l.cols != cols || l.rows != rows,
+            None => true,
+        };
+        if needs_rebuild {
             self.cached_layout = Some(build_layout(cols, rows));
         }
-        let layout = self.cached_layout.as_ref().unwrap();
+        let Some(layout) = self.cached_layout.as_ref() else {
+            return;
+        };
 
         let b1_max = self.bit1_lut.len() - 1;
         let b0_max = self.bit0_lut.len() - 1;
@@ -1295,11 +1338,11 @@ impl Animation for PcbTracesAnim {
         // 2. Deterministic real CPU instruction pipeline
         let cycle_sec = 2.0;
         let n_steps = self.exec_trace.len() as i32;
-        let step_idx = py_mod_i32((t / cycle_sec).floor() as i32, n_steps) as usize;
-        let phase = py_mod_f64(t, cycle_sec) / cycle_sec;
+        let step_idx = ((t / cycle_sec).floor() as i32).rem_euclid(n_steps) as usize;
+        let phase = t.rem_euclid(cycle_sec) / cycle_sec;
         let cur = &self.exec_trace[step_idx];
         let nxt = &self.exec_trace[(step_idx + 1) % self.exec_trace.len()];
-        let prv = &self.exec_trace[py_mod_i32(step_idx as i32 - 1, n_steps) as usize];
+        let prv = &self.exec_trace[(step_idx as i32 - 1).rem_euclid(n_steps) as usize];
 
         let prog_win = |p: f64, s: f64, e: f64| -> f64 {
             if p < s || p > e {
@@ -1320,7 +1363,7 @@ impl Animation for PcbTracesAnim {
         let mut ic_pulse: HashMap<&'static str, f64> =
             layout.boxes.keys().map(|&k| (k, 0.0)).collect();
         let mut pin_pulse: HashMap<(i32, i32), (f64, bool)> = HashMap::new();
-        let clk_beat = clamp(1.0 - (py_mod_f64(t, 0.45) / 0.22), 0.0, 1.0);
+        let clk_beat = (1.0 - (t.rem_euclid(0.45) / 0.22)).clamp(0.0, 1.0);
         if let Some(p) = ic_pulse.get_mut("CLK") {
             *p = clk_beat * 0.9;
         }
@@ -1336,7 +1379,7 @@ impl Animation for PcbTracesAnim {
             let (prog, bit_val): (f64, u8) = if tr.stage == "pc_dec" {
                 (if_prog, (cur.inst_word >> (tr.bit_idx + 4)) & 1)
             } else if tr.stage == "ctrl" {
-                (ctrl_prog, (op_code(cur.op) >> (tr.bit_idx % 3)) & 1)
+                (ctrl_prog, (cur.op.code() >> (tr.bit_idx % 3)) & 1)
             } else if tr.stage == "op_a" {
                 (op_prog, (cur.val_a >> tr.bit_idx) & 1)
             } else if tr.stage == "op_b" {
@@ -1352,7 +1395,7 @@ impl Animation for PcbTracesAnim {
                     (-1.0, 0)
                 }
             } else {
-                let cyc = py_mod_f64(t + tr.phase, tr.period);
+                let cyc = (t + tr.phase).rem_euclid(tr.period);
                 let travel = (n_pts as f64 + tr.trail_len) / tr.speed;
                 if cyc >= travel {
                     continue;
@@ -1514,7 +1557,7 @@ impl Animation for PcbTracesAnim {
                 );
                 let wave_hi = "┌─┐_┌─┐_┌─┐_┌─┐_";
                 let wave_lo = "└─┘‾└─┘‾└─┘‾└─┘‾";
-                let sh = py_mod_i32(tick, 4) as usize;
+                let sh = tick.rem_euclid(4) as usize;
                 let w_len = (b.w - 4).max(4) as usize;
                 surf.draw_text(
                     b.x + 2,
@@ -1545,8 +1588,8 @@ impl Animation for PcbTracesAnim {
 
         if let Some(b) = layout.boxes.get("I/O") {
             let p = ic_pulse["I/O"];
-            let tx_on = py_mod_i32(tick, 6) < 3 || p > 0.4;
-            let rx_on = py_mod_i32(tick + 3, 6) < 3 || p > 0.3;
+            let tx_on = tick.rem_euclid(6) < 3 || p > 0.4;
+            let rx_on = (tick + 3).rem_euclid(6) < 3 || p > 0.3;
             let io_str = format!("{}TX {}RX", if tx_on { '●' } else { '○' }, if rx_on { '●' } else { '○' });
             let max_w = (b.w - 3).max(0) as usize;
             surf.draw_text(
@@ -1583,7 +1626,7 @@ impl Animation for PcbTracesAnim {
                     None,
                     if p > 0.3 { 0 } else { 2 },
                 );
-                let lvl = (clamp(p + 0.25, 0.0, 1.0) * 4.0) as usize;
+                let lvl = ((p + 0.25).clamp(0.0, 1.0) * 4.0) as usize;
                 let bar: String = (0..4).map(|i| if i < lvl { '▓' } else { '░' }).collect();
                 surf.draw_text(
                     b.x + 2,
@@ -1598,7 +1641,7 @@ impl Animation for PcbTracesAnim {
 
         if let Some(b) = layout.boxes.get("ALU") {
             let p = ic_pulse["ALU"];
-            let sym = op_sym(cur.op);
+            let sym = cur.op.sym();
             let op_s = if b.w >= 13 {
                 format!("{sym} {} FPU", cur.op)
             } else {
@@ -1763,7 +1806,7 @@ impl Animation for PcbTracesAnim {
                 surf.draw_text(
                     b.x + 2,
                     b.y + 2,
-                    &take_chars(&format!("OP:{:03b} WE:1 ALU:1", op_code(cur.op)), max_w),
+                    &take_chars(&format!("OP:{:03b} WE:1 ALU:1", cur.op.code()), max_w),
                     Some(if hi { self.clk_lut[40] } else { self.ic_lut[22] }),
                     None,
                     if hi { 0 } else { 2 },
@@ -1811,7 +1854,7 @@ impl Animation for PcbTracesAnim {
                     break;
                 }
                 let active = pval >= 0.0;
-                let filled = if active { (clamp(pval, 0.0, 1.0) * 4.0) as usize } else { 0 };
+                let filled = if active { (pval.clamp(0.0, 1.0) * 4.0) as usize } else { 0 };
                 let mut bar = String::new();
                 for _ in 0..filled {
                     bar.push('█');
@@ -1879,8 +1922,8 @@ impl Animation for PcbTracesAnim {
                     None,
                     if is_src || is_wb { 1 } else { 0 },
                 );
-                let b_str = format!("{val:04b}");
-                for (bi, ch) in b_str.chars().enumerate() {
+                let b_bits = nibble_bits(val);
+                for (bi, ch) in b_bits.into_iter().enumerate() {
                     if b.x + 5 + bi as i32 >= b.x + b.w - 1 {
                         break;
                     }
@@ -1932,15 +1975,15 @@ impl Animation for PcbTracesAnim {
         let mid_y = layout.alu_notch_y;
         let alu_active = ex_prog >= 0.0;
         let ex_energy = if alu_active {
-            (clamp(ex_prog, 0.0, 1.0) * PI).sin()
+            (ex_prog.clamp(0.0, 1.0) * PI).sin()
         } else {
             0.0
         };
 
         let op_label = if aw >= 16 {
-            format!("{} {}", op_sym(cur.op), cur.op)
+            format!("{} {}", cur.op.sym(), cur.op)
         } else {
-            cur.op.to_string()
+            cur.op.as_str().to_string()
         };
         surf.draw_text(
             ax + if aw >= 20 { 6 } else { 4 },
@@ -1953,9 +1996,9 @@ impl Animation for PcbTracesAnim {
 
         if aw >= 16 && ah >= 11 {
             let slice_x = ax + if aw >= 20 { 6 } else { 5 };
-            let a_bits: Vec<char> = format!("{:04b}", cur.val_a).chars().collect();
-            let b_bits: Vec<char> = format!("{:04b}", cur.val_b).chars().collect();
-            let r_bits: Vec<char> = format!("{:04b}", cur.result).chars().collect();
+            let a_bits = nibble_bits(cur.val_a);
+            let b_bits = nibble_bits(cur.val_b);
+            let r_bits = nibble_bits(cur.result);
             surf.draw_text(slice_x, ay + 3, "A:", Some(self.ic_lut[24]), None, 2);
             surf.draw_text(slice_x, ay + ah - 4, "B:", Some(self.ic_lut[24]), None, 2);
             for bi in 0..4 {
@@ -1983,13 +2026,13 @@ impl Animation for PcbTracesAnim {
             }
 
             let ripple_col: i32 = if alu_active {
-                (clamp(ex_prog, 0.0, 1.0) * 4.5) as i32
+                (ex_prog.clamp(0.0, 1.0) * 4.5) as i32
             } else {
                 -1
             };
             if ah >= 13 {
                 let gate_y = mid_y - 1;
-                let op_ch = op_sym(cur.op);
+                let op_ch = cur.op.sym();
                 for bi in 0..4 {
                     let gx = slice_x + 2 + bi as i32 * 2;
                     let r_idx = 3 - bi as i32;
@@ -2078,7 +2121,7 @@ impl Animation for PcbTracesAnim {
                 cur.op,
                 cur.rd,
                 cur.val_a,
-                op_sym(cur.op),
+                cur.op.sym(),
                 cur.val_b,
                 cur.result,
                 active_pkts
@@ -2098,7 +2141,7 @@ impl Animation for PcbTracesAnim {
     }
 }
 
-pub fn build(palette: &str, _opts: &AirflowOpts) -> Result<Box<dyn Animation>, String> {
+pub fn build(palette: &str, _opts: &AirflowOpts) -> Result<Box<dyn Animation>, AnimError> {
     let spec = palette_spec(palette);
     Ok(Box::new(PcbTracesAnim {
         trace_lut: build_oklab_lut(&spec.trace, 48),

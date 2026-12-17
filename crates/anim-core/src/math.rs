@@ -22,40 +22,33 @@ pub const QUADRANT_LUT: [char; 16] = [
 ];
 
 #[inline]
+#[must_use]
 pub fn braille_char(mask: u8) -> char {
-    // 0x2800..0x28FF are always valid Unicode scalar values
+    // 0x2800..=0x28FF are always valid Unicode scalar values.
     char::from_u32(0x2800 + mask as u32).unwrap_or(' ')
 }
 
 #[inline]
-pub fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
-    if v < lo {
-        lo
-    } else if v > hi {
-        hi
-    } else {
-        v
-    }
-}
-
-#[inline]
+#[must_use]
 pub fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
     if (edge0 - edge1).abs() < f64::EPSILON {
         return if x < edge0 { 0.0 } else { 1.0 };
     }
-    let t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
 #[inline]
+#[must_use]
 pub fn ease_out_cubic(t: f64) -> f64 {
-    let u = 1.0 - clamp(t, 0.0, 1.0);
+    let u = 1.0 - t.clamp(0.0, 1.0);
     1.0 - u * u * u
 }
 
 #[inline]
+#[must_use]
 pub fn ease_in_out_cubic(t: f64) -> f64 {
-    let t = clamp(t, 0.0, 1.0);
+    let t = t.clamp(0.0, 1.0);
     if t < 0.5 {
         4.0 * t * t * t
     } else {
@@ -64,24 +57,16 @@ pub fn ease_in_out_cubic(t: f64) -> f64 {
 }
 
 #[inline]
+#[must_use]
 pub fn ease_out_back(t: f64) -> f64 {
     let c1 = 1.70158;
     let c3 = c1 + 1.0;
-    let u = clamp(t, 0.0, 1.0) - 1.0;
+    let u = t.clamp(0.0, 1.0) - 1.0;
     1.0 + c3 * u * u * u + c1 * u * u
 }
 
 #[inline]
-pub fn py_mod_f64(a: f64, m: f64) -> f64 {
-    a.rem_euclid(m)
-}
-
-#[inline]
-pub fn py_mod_i32(a: i32, m: i32) -> i32 {
-    a.rem_euclid(m)
-}
-
-#[inline]
+#[must_use]
 pub fn hash2d(ix: i32, iy: i32, seed: i32) -> f64 {
     let mut n = (ix as u32)
         .wrapping_mul(374_761_393)
@@ -93,6 +78,7 @@ pub fn hash2d(ix: i32, iy: i32, seed: i32) -> f64 {
 }
 
 #[inline]
+#[must_use]
 pub fn value_noise2d(x: f64, y: f64, seed: i32) -> f64 {
     let ix = x.floor() as i32;
     let iy = y.floor() as i32;
@@ -117,7 +103,11 @@ impl Rng64 {
             .unwrap_or(0x9E37_79B9_7F4A_7C15);
         let pid = std::process::id() as u64;
         let seed = nanos ^ pid.wrapping_mul(0xBF58_476D_1CE4_E5B9) ^ 0x9E37_79B9_7F4A_7C15;
-        Self(if seed == 0 { 0xCAFE_BABE_DEAD_BEEF } else { seed })
+        Self(if seed == 0 {
+            0xCAFE_BABE_DEAD_BEEF
+        } else {
+            seed
+        })
     }
 
     pub fn next_u64(&mut self) -> u64 {

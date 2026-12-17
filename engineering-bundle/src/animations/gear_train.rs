@@ -1,7 +1,7 @@
 use std::f64::consts::{PI, TAU};
 
 use anim_core::{
-    build_oklab_lut, clamp, hash2d, py_mod_f64, AirflowOpts, Animation, AnimationMeta, Rgb,
+    build_oklab_lut, hash2d, AirflowOpts, AnimError, Animation, AnimationMeta, Rgb,
     Surface, BAYER4, SHADE_BLOCKS, SPARKLE_GLYPHS,
 };
 
@@ -124,7 +124,7 @@ struct LayoutCache {
 }
 
 fn contour_glyph_from_normal(nx: f64, ny: f64, curved: bool) -> char {
-    let ta = py_mod_f64(nx.atan2(-ny), PI);
+    let ta = (nx.atan2(-ny)).rem_euclid(PI);
     if ta < PI * 0.125 || ta >= PI * 0.875 {
         if ny > 0.35 {
             return '_';
@@ -152,7 +152,7 @@ fn contour_glyph_from_normal(nx: f64, ny: f64, curved: bool) -> char {
 }
 
 fn radial_glyph(cos_a: f64, sin_a: f64) -> char {
-    let ang = py_mod_f64(sin_a.atan2(cos_a), PI);
+    let ang = (sin_a.atan2(cos_a)).rem_euclid(PI);
     if ang < PI * 0.125 || ang >= PI * 0.875 {
         '─'
     } else if ang < PI * 0.375 {
@@ -219,7 +219,7 @@ fn build_layout(cols: usize, rows: usize) -> LayoutCache {
         let r_root = rp - hf;
         let r_tip = rp + ha;
         let r_rim_in = (r_root * 0.66).max(1.6);
-        let r_hub = clamp(r_rim_in * 0.44, 1.05, 2.4);
+        let r_hub = (r_rim_in * 0.44).clamp(1.05, 2.4);
         let r_axle = 0.30;
 
         if idx > 0 {
@@ -345,15 +345,17 @@ impl Animation for GearTrainAnim {
     fn render(&mut self, surf: &mut Surface, t: f64, _dt: f64) {
         let cols = surf.cols;
         let rows = surf.rows;
-        if self
-            .cache
-            .as_ref()
-            .map_or(true, |c| c.cols != cols || c.rows != rows)
-        {
-            self.cache = Some(build_layout(cols, rows));
+        let rebuild = match &self.cache {
+            Some(c) => c.cols != cols || c.rows != rows,
+            None => true,
+        };
+        if rebuild {
             self.best_sdf.resize(cols * rows, 99.0);
         }
-        let cache = self.cache.as_ref().unwrap();
+        let cache = match &self.cache {
+            Some(c) if c.cols == cols && c.rows == rows => c,
+            _ => self.cache.insert(build_layout(cols, rows)),
+        };
         let lut_max = 63usize;
 
         surf.clear_back(None);
@@ -399,18 +401,18 @@ impl Animation for GearTrainAnim {
                 }
 
                 if r <= r_hub {
-                    let mut key_u = py_mod_f64(rel_ang, TAU);
+                    let mut key_u = rel_ang.rem_euclid(TAU);
                     if key_u > PI {
                         key_u -= TAU;
                     }
                     let (glyph, c_hub, attrs) = if key_u.abs() * r <= 0.22 && r > r_axle + 0.15 {
                         ('░', self.accent_lut[14], 2)
                     } else if (r - r_hub).abs() <= 0.22 {
-                        let tone = clamp(cell.light + 0.14, 0.15, 0.99);
+                        let tone = (cell.light + 0.14).clamp(0.15, 0.99);
                         let c = self.accent_lut[(tone * lut_max as f64) as usize];
                         (cell.rim_glyph, c, if tone > 0.68 { 1 } else { 0 })
                     } else {
-                        let tone = clamp(cell.light + 0.10 + cell.bayer * 0.18, 0.15, 0.99);
+                        let tone = (cell.light + 0.10 + cell.bayer * 0.18).clamp(0.15, 0.99);
                         let blk = ((tone * 4.99) as usize).clamp(2, 4);
                         let c = self.accent_lut[(tone * lut_max as f64) as usize];
                         let attrs = if tone > 0.78 {
@@ -428,13 +430,13 @@ impl Animation for GearTrainAnim {
                 }
 
                 // Tooth SDF evaluation
-                let mut u = py_mod_f64(rel_ang * z, TAU);
+                let mut u = (rel_ang * z).rem_euclid(TAU);
                 if u > PI {
                     u -= TAU;
                 }
                 let au = u.abs();
 
-                let s_tooth = clamp((r - r_root) * inv_tooth_h, 0.0, 1.0);
+                let s_tooth = ((r - r_root) * inv_tooth_h).clamp(0.0, 1.0);
                 let half_w = (0.58 - 0.22 * s_tooth) * PI;
                 let d_tip = r - r_tip;
                 let d_flank = (au - half_w) * (r * inv_z);
@@ -448,7 +450,7 @@ impl Animation for GearTrainAnim {
 
                 // Hollow spoked web region (r_hub < r < r_rim_in)
                 if r < r_rim_in - 0.18 {
-                    let mut sp_u = py_mod_f64(rel_ang * spokes, TAU);
+                    let mut sp_u = (rel_ang * spokes).rem_euclid(TAU);
                     if sp_u > PI {
                         sp_u -= TAU;
                     }
@@ -463,7 +465,7 @@ impl Animation for GearTrainAnim {
                     }
                     self.best_sdf[cell.idx] = d_spoke - w_spoke;
 
-                    let tone = clamp(cell.light + 0.05 + cell.bayer * 0.16, 0.12, 0.98);
+                    let tone = (cell.light + 0.05 + cell.bayer * 0.16).clamp(0.12, 0.98);
                     let (glyph, attrs) = if d_spoke <= 0.24 {
                         (cell.rad_glyph, if tone > 0.64 { 1 } else { 0 })
                     } else {
@@ -494,7 +496,7 @@ impl Animation for GearTrainAnim {
 
                 // Inner rim wall contour
                 if (r - r_rim_in).abs() <= 0.19 {
-                    let tone = clamp(cell.light + 0.08, 0.18, 0.98);
+                    let tone = (cell.light + 0.08).clamp(0.18, 0.98);
                     let attrs = if tone > 0.72 {
                         1
                     } else if tone >= 0.36 {
@@ -526,7 +528,7 @@ impl Animation for GearTrainAnim {
                     };
 
                     let tip_boost = if r >= r_root { 0.18 } else { 0.06 };
-                    let tone = clamp(cell.light + tip_boost, 0.18, 0.99);
+                    let tone = (cell.light + tip_boost).clamp(0.18, 0.99);
                     let attrs = if tone > 0.68 {
                         1
                     } else if tone >= 0.35 {
@@ -546,12 +548,12 @@ impl Animation for GearTrainAnim {
 
                 // Rim fasteners / rivets aligned with spokes
                 if (r - r_bolt).abs() <= 0.36 {
-                    let mut sp_u = py_mod_f64(rel_ang * spokes, TAU);
+                    let mut sp_u = (rel_ang * spokes).rem_euclid(TAU);
                     if sp_u > PI {
                         sp_u -= TAU;
                     }
                     if sp_u.abs() * r <= 0.36 {
-                        let tone = clamp(cell.light + 0.20, 0.25, 0.99);
+                        let tone = (cell.light + 0.20).clamp(0.25, 0.99);
                         let glyph = if tone > 0.62 { '●' } else { '○' };
                         surf.set_glyph(
                             cell.x,
@@ -573,8 +575,8 @@ impl Animation for GearTrainAnim {
                 } else {
                     0.0
                 };
-                let density = clamp(cell.light + sheen + bevel, 0.10, 0.98);
-                let dithered = clamp(density + cell.bayer * 0.22, 0.08, 0.99);
+                let density = (cell.light + sheen + bevel).clamp(0.10, 0.98);
+                let dithered = (density + cell.bayer * 0.22).clamp(0.08, 0.99);
                 let blk_idx = ((dithered * 4.99) as usize).clamp(1, 4);
                 let glyph = SHADE_BLOCKS[blk_idx];
                 let c_body = self.metal_lut[(density * lut_max as f64) as usize];
@@ -597,7 +599,7 @@ impl Animation for GearTrainAnim {
         let rows_i = rows as i32;
         for (m_idx, mp) in cache.meshes.iter().enumerate() {
             let theta_i = thetas[mp.gear_idx];
-            let p_phase = py_mod_f64(mp.z as f64 * (mp.alpha - theta_i), TAU);
+            let p_phase = (mp.z as f64 * (mp.alpha - theta_i)).rem_euclid(TAU);
             let engage = p_phase.cos().max(0.0);
             let pulse = engage * engage * engage;
 
@@ -611,7 +613,7 @@ impl Animation for GearTrainAnim {
 
             let cycle = p_phase / TAU;
             for p_k in 0..2 {
-                let prog = py_mod_f64(cycle + p_k as f64 * 0.5 + m_idx as f64 * 0.17, 1.0);
+                let prog = (cycle + p_k as f64 * 0.5 + m_idx as f64 * 0.17).rem_euclid(1.0);
                 if prog > 0.72 {
                     continue;
                 }
@@ -699,7 +701,7 @@ impl Animation for GearTrainAnim {
 
         let in_rpm = OMEGA_INPUT.abs() * 60.0 / TAU;
         let out_rpm = in_rpm * (GEAR_SPECS[0].0 as f64 / GEAR_SPECS[3].0 as f64);
-        let phase_byte = ((py_mod_f64(thetas[0], TAU) / TAU) * 255.0) as usize & 0xFF;
+        let phase_byte = (((thetas[0]).rem_euclid(TAU) / TAU) * 255.0) as usize & 0xFF;
         let phase_hex = format!("{}{}", HEX_CHARS[phase_byte >> 4], HEX_CHARS[phase_byte & 0x0F]);
 
         let segments: Vec<(String, Rgb, u8)> = if cols >= 72 {
@@ -735,7 +737,7 @@ impl Animation for GearTrainAnim {
     }
 }
 
-pub fn build(palette: &str, _opts: &AirflowOpts) -> Result<Box<dyn Animation>, String> {
+pub fn build(palette: &str, _opts: &AirflowOpts) -> Result<Box<dyn Animation>, AnimError> {
     let spec = palette_spec(palette);
     Ok(Box::new(GearTrainAnim {
         metal_lut: build_oklab_lut(&spec.metal, 64),

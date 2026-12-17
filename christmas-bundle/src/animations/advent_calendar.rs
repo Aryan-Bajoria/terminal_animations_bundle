@@ -1,8 +1,7 @@
 use std::f64::consts::{PI, TAU};
 
 use anim_core::{
-    build_oklab_lut, clamp, ease_in_out_cubic, ease_out_cubic, hash2d, lerp_rgb, py_mod_f64,
-    py_mod_i32, AirflowOpts, Animation, AnimationMeta, BoxStyle, Rgb, Surface,
+    build_oklab_lut, ease_in_out_cubic, ease_out_cubic, hash2d, lerp_rgb, AirflowOpts, AnimError, Animation, AnimationMeta, BoxStyle, Rgb, Surface,
 };
 
 pub const META: AnimationMeta = AnimationMeta {
@@ -632,12 +631,12 @@ fn draw_animated_icon(
 
     let pulse = 0.5 + 0.5 * (t * if is_grand { 3.0 } else { 1.8 } + idx as f64 * 0.7).sin();
     let aura_idx =
-        ((clamp(0.28 + 0.34 * pulse + if is_grand { 0.22 } else { 0.0 }, 0.0, 1.0) * glow_max as f64)
+        (((0.28 + 0.34 * pulse + if is_grand { 0.22 } else { 0.0 }).clamp(0.0, 1.0) * glow_max as f64)
             as usize)
             .min(glow_max);
     let aura_fg = glow_lut[aura_idx];
     let niche_fg = glow_lut
-        [((clamp(0.18 + 0.24 * pulse, 0.0, 1.0) * glow_max as f64) as usize).min(glow_max)];
+        [(((0.18 + 0.24 * pulse).clamp(0.0, 1.0) * glow_max as f64) as usize).min(glow_max)];
     let aura_attrs: u8 = if is_grand && pulse > 0.65 {
         1
     } else if pulse > 0.45 || is_grand {
@@ -661,12 +660,12 @@ fn draw_animated_icon(
             for x in (dx + 1)..(dx + dw - 1) {
                 let rel = x - dx;
                 if is_grand {
-                    let top_ch = if py_mod_i32(x + t4, 3) == 0 {
+                    let top_ch = if (x + t4).rem_euclid(3) == 0 {
                         '✦'
                     } else {
                         '═'
                     };
-                    let bot_ch = if py_mod_i32(x + t4, 3) == 1 {
+                    let bot_ch = if (x + t4).rem_euclid(3) == 1 {
                         '✧'
                     } else {
                         '═'
@@ -787,10 +786,10 @@ fn draw_animated_icon(
         return;
     }
 
-    let step4 = py_mod_i32((t * 4.5 + idx as f64 * 0.6).floor() as i32, 4) as usize;
-    let step3 = py_mod_i32((t * 3.6 + idx as f64 * 0.8).floor() as i32, 3) as usize;
+    let step4 = ((t * 4.5 + idx as f64 * 0.6).floor() as i32).rem_euclid(4) as usize;
+    let step3 = ((t * 3.6 + idx as f64 * 0.8).floor() as i32).rem_euclid(3) as usize;
     let step2 = ((t * 2.5 + idx as f64 * 0.5).floor() as i32 & 1) as usize;
-    let bright_mix = clamp((reveal - 0.25) / 0.55, 0.0, 1.0);
+    let bright_mix = ((reveal - 0.25) / 0.55).clamp(0.0, 1.0);
     let mid_glow = glow_lut[(glow_max as f64 * 0.5) as usize];
 
     for ry_u in 0..ih {
@@ -1553,7 +1552,7 @@ fn draw_animated_present(
     if pw < 5 || ph < 3 {
         return;
     }
-    let cycle = py_mod_f64(t * 0.95 + phase, 4.0);
+    let cycle = (t * 0.95 + phase).rem_euclid(4.0);
     let bob = if (0.0..0.28).contains(&cycle) { -1 } else { 0 };
     let by = py + bob;
     let mid_x = px + pw / 2;
@@ -1645,8 +1644,8 @@ fn draw_side_scenery(
     if cab_x >= 6 && cab_x1 + 6 < cols && cab_h >= 12 {
         let lan_y = cab_y + 3;
         let pulse = 0.5 + 0.5 * (t * 3.4).sin();
-        let flame_fg = glow_lut[((clamp(0.65 + 0.35 * pulse, 0.0, 1.0) * glow_max as f64) as usize).min(glow_max)];
-        let halo_fg = glow_lut[((clamp(0.25 + 0.30 * pulse, 0.0, 1.0) * glow_max as f64) as usize).min(glow_max)];
+        let flame_fg = glow_lut[(((0.65 + 0.35 * pulse).clamp(0.0, 1.0) * glow_max as f64) as usize).min(glow_max)];
+        let halo_fg = glow_lut[(((0.25 + 0.30 * pulse).clamp(0.0, 1.0) * glow_max as f64) as usize).min(glow_max)];
 
         let lx = cab_x - 3;
         surf.draw_text(lx, lan_y, "╭─═", Some(frame_mid), None, 0);
@@ -1875,15 +1874,10 @@ impl Animation for AdventCalendar {
         let cols_u = surf.cols;
         let rows_u = surf.rows;
 
-        let needs_rebuild = match &self.cached_layout {
-            Some(l) => l.cols != cols_u || l.rows != rows_u,
-            None => true,
+        let l = match self.cached_layout {
+            Some(l) if l.cols == cols_u && l.rows == rows_u => l,
+            _ => *self.cached_layout.insert(build_layout(cols_u, rows_u)),
         };
-        if needs_rebuild {
-            self.cached_layout = Some(build_layout(cols_u, rows_u));
-        }
-
-        let l = self.cached_layout.unwrap();
         let cols = cols_u as i32;
         let rows = rows_u as i32;
 
@@ -1903,7 +1897,7 @@ impl Animation for AdventCalendar {
         let cab_x1 = cab_x + cab_w - 1;
         let cab_y1 = cab_y + cab_h - 1;
         let roof_top_y = 0.max(cab_y - roof_h);
-        let tc = py_mod_f64(t, CYCLE_DUR);
+        let tc = t.rem_euclid(CYCLE_DUR);
 
         // Layer 1: Starlit Winter Sky + Layered Drifting Snowfall (bg=None)
         for &(sx_f, sy_f, tw_freq, tw_off, idx) in &self.star_seeds {
@@ -1939,7 +1933,7 @@ impl Animation for AdventCalendar {
             let trail_len = 2.2 + hash2d(x, 37, 17) * 2.4;
             let span_rows = rows as f64 + trail_len;
             let phase = hash2d(x, 59, 19) * span_rows;
-            let head_y = py_mod_f64(phase + t * speed, span_rows);
+            let head_y = (phase + t * speed).rem_euclid(span_rows);
             let sway = ((t * 0.85 + x as f64 * 0.45).sin() * 0.85).round() as i32;
             let sx = x + sway;
             if sx < 0 || sx >= cols {
@@ -2232,6 +2226,6 @@ impl Animation for AdventCalendar {
     }
 }
 
-pub fn build(palette: &str, _opts: &AirflowOpts) -> Result<Box<dyn Animation>, String> {
+pub fn build(palette: &str, _opts: &AirflowOpts) -> Result<Box<dyn Animation>, AnimError> {
     Ok(Box::new(AdventCalendar::new(palette)))
 }

@@ -1,7 +1,7 @@
 use std::f64::consts::PI;
 
 use anim_core::{
-    braille_char, build_oklab_lut, clamp, ease_in_out_cubic, lerp_rgb, py_mod_f64, AirflowOpts,
+    braille_char, build_oklab_lut, ease_in_out_cubic, lerp_rgb, AirflowOpts, AnimError,
     Animation, AnimationMeta, BoxStyle, Rgb, Surface, BRAILLE_BIT,
 };
 
@@ -360,7 +360,7 @@ impl OscilloscopeAnim {
 
         let sub_w = ww * 2;
         let sub_h = wh * 4;
-        let sweep_x = py_mod_f64(t * sweep_speed, 1.0);
+        let sweep_x = (t * sweep_speed).rem_euclid(1.0);
         let sweep_px = (sweep_x * (sub_w - 1) as f64 + 0.5) as i32;
         let mut sweep_py = 0;
 
@@ -369,7 +369,7 @@ impl OscilloscopeAnim {
         let mut prev_py = 0;
         for px in 0..sub_w {
             let xn = px as f64 * inv_span;
-            let age = py_mod_f64(sweep_x - xn, 1.0);
+            let age = (sweep_x - xn).rem_euclid(1.0);
             let energy = (-age * 2.15).exp();
             let val = (freq * (xn * 4.0 * PI) + phase).sin();
             let py = (((0.5 - 0.41 * val) * (sub_h - 1) as f64 + 0.5) as i32).clamp(0, sub_h - 1);
@@ -436,7 +436,7 @@ impl Animation for OscilloscopeAnim {
         let ch2_max = self.ch2_lut.len() - 1;
 
         let n_ratios = RATIOS.len();
-        let stage_pos = py_mod_f64(t / STAGE_DURATION, n_ratios as f64);
+        let stage_pos = (t / STAGE_DURATION).rem_euclid(n_ratios as f64);
         let idx0 = (stage_pos as usize) % n_ratios;
         let idx1 = (idx0 + 1) % n_ratios;
         let local_t = (stage_pos - idx0 as f64) * STAGE_DURATION;
@@ -452,8 +452,10 @@ impl Animation for OscilloscopeAnim {
         let b = b0 as f64 + (b1 - b0) as f64 * morph;
         let delta = t * 0.68 + 0.14 * (t * 0.37).sin();
 
-        // Take ownership of layout temporarily or borrow fields cleanly
-        let mut cfg = self.cache.take().unwrap();
+        let mut cfg = match self.cache.take() {
+            Some(c) if c.cols == cols && c.rows == rows => c,
+            _ => ScopeLayout::new(cols, rows),
+        };
 
         // 1. Rounded instrument bezel on native transparent background
         surf.draw_box(
@@ -581,17 +583,17 @@ impl Animation for OscilloscopeAnim {
             let (attrs, fg) = if e >= 0.76 {
                 (
                     1u8,
-                    self.lut[((clamp(e, 0.0, 1.0) * max_idx as f64) as usize).min(max_idx)],
+                    self.lut[((e.clamp(0.0, 1.0) * max_idx as f64) as usize).min(max_idx)],
                 )
             } else if e >= 0.30 {
                 (
                     0u8,
-                    self.lut[((clamp(e, 0.0, 1.0) * max_idx as f64) as usize).min(max_idx)],
+                    self.lut[((e.clamp(0.0, 1.0) * max_idx as f64) as usize).min(max_idx)],
                 )
             } else {
                 (
                     2u8,
-                    self.lut[((clamp(e * 1.2, 0.0, 1.0) * max_idx as f64) as usize)
+                    self.lut[(((e * 1.2).clamp(0.0, 1.0) * max_idx as f64) as usize)
                         .max(2)
                         .min(max_idx)],
                 )
@@ -612,7 +614,7 @@ impl Animation for OscilloscopeAnim {
         }
 
         // 4. Side Telemetry Panel / Bottom CH1-CH2 Trace Strip
-        let deg = py_mod_f64(delta.to_degrees(), 360.0);
+        let deg = (delta.to_degrees()).rem_euclid(360.0);
         let ratio_str = if morph < 0.05 {
             format!("{a0}:{b0}")
         } else {
@@ -768,20 +770,20 @@ impl Animation for OscilloscopeAnim {
                             let p_b = (-d_b * d_b * 14.0).exp() * (0.85 + 0.15 * (t * 4.4 + bi as f64).cos());
                             let p_side = (-d_sum * d_sum * 18.0).exp() * 0.34;
                             let noise = 0.06 + 0.06 * (0.5 + 0.5 * (bi as f64 * 7.3 + t * 9.0).sin());
-                            let amp = clamp(p_a.max(p_b).max(p_side) + noise, 0.0, 1.0);
+                            let amp = (p_a.max(p_b).max(p_side) + noise).clamp(0.0, 1.0);
                             let is_ch2 = p_b > p_a && p_b > 0.25;
                             let level_px = amp * spec_h as f64;
                             for row_off in 0..spec_h {
                                 let ry = cur_y + (spec_h - 1 - row_off);
-                                let cell_fill = clamp(level_px - row_off as f64, 0.0, 1.0);
+                                let cell_fill = (level_px - row_off as f64).clamp(0.0, 1.0);
                                 if cell_fill <= 0.04 {
                                     continue;
                                 }
                                 let g_idx = ((cell_fill * 8.0 + 0.5) as usize).clamp(1, 8);
                                 let fg_b = if is_ch2 {
-                                    self.ch2_lut[((clamp(0.35 + amp * 0.65, 0.0, 1.0) * ch2_max as f64) as usize).min(ch2_max)]
+                                    self.ch2_lut[(((0.35 + amp * 0.65).clamp(0.0, 1.0) * ch2_max as f64) as usize).min(ch2_max)]
                                 } else {
-                                    self.lut[((clamp(0.30 + amp * 0.70, 0.0, 1.0) * max_idx as f64) as usize).min(max_idx)]
+                                    self.lut[(((0.30 + amp * 0.70).clamp(0.0, 1.0) * max_idx as f64) as usize).min(max_idx)]
                                 };
                                 let attrs = if amp > 0.72 && row_off == spec_h - 1 { 1 } else { 0 };
                                 surf.set_glyph(px0 + bi, ry, BARS[g_idx], Some(fg_b), attrs);
@@ -868,7 +870,7 @@ impl Animation for OscilloscopeAnim {
                             1,
                         );
                         cur_y += 1;
-                        let p_ang = (py_mod_f64(deg / 45.0, 8.0) as usize) % 8;
+                        let p_ang = ((deg / 45.0).rem_euclid(8.0) as usize) % 8;
                         let q_val = 0.96 - 0.14 * morph;
                         let cos_d = delta.cos();
                         let sin_d = delta.sin();
@@ -902,9 +904,9 @@ impl Animation for OscilloscopeAnim {
                             surf.draw_text(px0, cur_y, &sep_line, Some(self.bezel_fg), None, 2);
                             cur_y += 1;
                         }
-                        let d_gain = DIAL_CHARS[(py_mod_f64(t * 0.7, 8.0) as usize) % 8];
-                        let d_phase = DIAL_CHARS[(py_mod_f64(deg / 45.0, 8.0) as usize) % 8];
-                        let d_decay = DIAL_CHARS[(py_mod_f64(2.0 + morph * 4.0, 8.0) as usize) % 8];
+                        let d_gain = DIAL_CHARS[((t * 0.7).rem_euclid(8.0) as usize) % 8];
+                        let d_phase = DIAL_CHARS[((deg / 45.0).rem_euclid(8.0) as usize) % 8];
+                        let d_decay = DIAL_CHARS[((2.0 + morph * 4.0).rem_euclid(8.0) as usize) % 8];
                         surf.draw_text(
                             px0,
                             cur_y,
@@ -1130,7 +1132,7 @@ impl Animation for OscilloscopeAnim {
     }
 }
 
-pub fn build(palette: &str, _opts: &AirflowOpts) -> Result<Box<dyn Animation>, String> {
+pub fn build(palette: &str, _opts: &AirflowOpts) -> Result<Box<dyn Animation>, AnimError> {
     let spec = palette_spec(palette);
     let lut = build_oklab_lut(&spec.stops, 64);
     let max_idx = lut.len() - 1;

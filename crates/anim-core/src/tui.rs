@@ -1,4 +1,4 @@
-use crate::animation::{AirflowOpts, Animation, AnimationMeta, KeyAction};
+use crate::animation::{AirflowOpts, Animation, AnimationMeta, KeyAction, RenderMode, UpAxis};
 use crate::color::to_ratatui_color;
 use crate::math::Rng64;
 use crate::surface::{Surface, SurfaceWidget};
@@ -59,12 +59,12 @@ struct CliArgs {
     model: Option<String>,
 
     /// Wind-tunnel render mode (auto, pixels, halfblock, braille)
-    #[arg(long)]
-    render: Option<String>,
+    #[arg(long, value_enum)]
+    render: Option<RenderMode>,
 
     /// Imported 3D model vertical axis (y or z)
-    #[arg(long)]
-    up: Option<String>,
+    #[arg(long, value_enum)]
+    up: Option<UpAxis>,
 }
 
 pub fn format_list(title: &str, entries: &[AnimationMeta]) -> String {
@@ -86,24 +86,27 @@ pub fn format_list(title: &str, entries: &[AnimationMeta]) -> String {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum BundleTab {
-    All,
-    Christmas,
-    Engineering,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum StudioMode {
     Picker,
     Fullscreen,
+}
+
+fn capitalize_label(s: &str) -> String {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
 }
 
 pub struct StudioState<'a> {
     pub title: &'a str,
     pub entries: &'a [AnimationMeta],
     pub opts: AirflowOpts,
-    pub has_multi_bundle: bool,
-    pub tab: BundleTab,
+    /// Distinct bundle names discovered from `entries` in insertion order.
+    pub bundle_tabs: Vec<&'static str>,
+    /// `0` = All, `1..=bundle_tabs.len()` = specific bundle tab.
+    pub active_tab: usize,
     pub search_active: bool,
     pub search_query: String,
     pub filtered: Vec<usize>,
@@ -117,15 +120,24 @@ pub struct StudioState<'a> {
     pub preview_surface: Surface,
     pub active_anim: Option<(usize, usize, Box<dyn Animation>)>,
     pub sim_time: f64,
+    pub last_dt: f64,
     pub fps_estimate: f64,
     pub render_ms: f64,
 }
 
 impl<'a> StudioState<'a> {
-    pub fn new(title: &'a str, entries: &'a [AnimationMeta], opts: AirflowOpts, initial_slug: Option<&str>) -> Self {
-        let has_xmas = entries.iter().any(|e| e.bundle == "christmas");
-        let has_eng = entries.iter().any(|e| e.bundle == "engineering");
-        let has_multi_bundle = has_xmas && has_eng;
+    pub fn new(
+        title: &'a str,
+        entries: &'a [AnimationMeta],
+        opts: AirflowOpts,
+        initial_slug: Option<&str>,
+    ) -> Self {
+        let mut bundle_tabs: Vec<&'static str> = Vec::new();
+        for entry in entries {
+            if !entry.bundle.is_empty() && !bundle_tabs.contains(&entry.bundle) {
+                bundle_tabs.push(entry.bundle);
+            }
+        }
 
         let filtered: Vec<usize> = (0..entries.len()).collect();
         let cursor = initial_slug
@@ -136,8 +148,8 @@ impl<'a> StudioState<'a> {
             title,
             entries,
             opts,
-            has_multi_bundle,
-            tab: BundleTab::All,
+            bundle_tabs,
+            active_tab: 0,
             search_active: false,
             search_query: String::new(),
             filtered,
@@ -151,6 +163,7 @@ impl<'a> StudioState<'a> {
             preview_surface: Surface::new(60, 20),
             active_anim: None,
             sim_time: 0.0,
+            last_dt: 1.0 / 60.0,
             fps_estimate: 60.0,
             render_ms: 0.0,
         };
@@ -158,21 +171,26 @@ impl<'a> StudioState<'a> {
         state
     }
 
+    pub fn has_multi_bundle(&self) -> bool {
+        self.bundle_tabs.len() > 1
+    }
+
     pub fn recompute_filter(&mut self) {
         let q = self.search_query.to_lowercase();
         let prev_entry = self.selected_entry_idx();
+        let active_bundle = self
+            .active_tab
+            .checked_sub(1)
+            .and_then(|i| self.bundle_tabs.get(i).copied());
         self.filtered = self
             .entries
             .iter()
             .enumerate()
             .filter(|(_, e)| {
-                let tab_ok = match self.tab {
-                    BundleTab::All => true,
-                    BundleTab::Christmas => e.bundle == "christmas",
-                    BundleTab::Engineering => e.bundle == "engineering",
-                };
-                if !tab_ok {
-                    return false;
+                if let Some(bundle) = active_bundle {
+                    if e.bundle != bundle {
+                        return false;
+                    }
                 }
                 if q.is_empty() {
                     return true;
@@ -251,26 +269,27 @@ impl<'a> StudioState<'a> {
     }
 
     pub fn cycle_tab(&mut self) {
-        if !self.has_multi_bundle {
+        if !self.has_multi_bundle() {
             return;
         }
-        self.tab = match self.tab {
-            BundleTab::All => BundleTab::Christmas,
-            BundleTab::Christmas => BundleTab::Engineering,
-            BundleTab::Engineering => BundleTab::All,
-        };
+        self.active_tab = (self.active_tab + 1) % (self.bundle_tabs.len() + 1);
         self.recompute_filter();
     }
 
     pub fn render_studio(&mut self, frame: &mut Frame) {
         let area = frame.area();
+        let step_dt = if self.paused {
+            0.0
+        } else {
+            self.last_dt * self.speed
+        };
         if self.mode == StudioMode::Fullscreen {
             self.preview_surface.is_preview = false;
             self.preview_surface
                 .resize(area.width.max(20) as usize, area.height.max(8) as usize);
             let t0 = Instant::now();
             if let Some((_, _, anim)) = &mut self.active_anim {
-                anim.render(&mut self.preview_surface, self.sim_time, 1.0 / 60.0);
+                anim.render(&mut self.preview_surface, self.sim_time, step_dt);
             } else {
                 self.preview_surface.clear_back(None);
             }
@@ -348,30 +367,25 @@ impl<'a> StudioState<'a> {
         let inner = block.inner(area);
         frame.render_widget(block, area);
 
+        let multi_bundle = self.has_multi_bundle();
         let chunks = Layout::default()
             .direction(Direction::Horizontal)
             .constraints([
-                Constraint::Length(if self.has_multi_bundle { 34 } else { 14 }),
+                Constraint::Length(if multi_bundle { 34 } else { 14 }),
                 Constraint::Min(14),
                 Constraint::Length(24),
             ])
             .split(inner);
 
-        if self.has_multi_bundle {
-            let xmas_n = self.entries.iter().filter(|e| e.bundle == "christmas").count();
-            let eng_n = self.entries.iter().filter(|e| e.bundle == "engineering").count();
-            let tab_titles = vec![
-                Line::from(format!("All ({})", self.entries.len())),
-                Line::from(format!("Christmas ({})", xmas_n)),
-                Line::from(format!("Engineering ({})", eng_n)),
-            ];
-            let selected = match self.tab {
-                BundleTab::All => 0,
-                BundleTab::Christmas => 1,
-                BundleTab::Engineering => 2,
-            };
+        if multi_bundle {
+            let mut tab_titles = Vec::with_capacity(self.bundle_tabs.len() + 1);
+            tab_titles.push(Line::from(format!("All ({})", self.entries.len())));
+            for &bundle in &self.bundle_tabs {
+                let count = self.entries.iter().filter(|e| e.bundle == bundle).count();
+                tab_titles.push(Line::from(format!("{} ({})", capitalize_label(bundle), count)));
+            }
             let tabs = Tabs::new(tab_titles)
-                .select(selected)
+                .select(self.active_tab)
                 .style(Style::default().fg(Color::DarkGray))
                 .highlight_style(Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
                 .divider("│");
@@ -582,9 +596,14 @@ impl<'a> StudioState<'a> {
             self.preview_surface.is_preview = true;
             self.preview_surface
                 .resize(inner.width as usize, inner.height as usize);
+            let step_dt = if self.paused {
+                0.0
+            } else {
+                self.last_dt * self.speed
+            };
             let t0 = Instant::now();
             if let Some((_, _, anim)) = &mut self.active_anim {
-                anim.render(&mut self.preview_surface, self.sim_time, 1.0 / 60.0);
+                anim.render(&mut self.preview_surface, self.sim_time, step_dt);
             } else {
                 self.preview_surface.clear_back(None);
             }
@@ -594,7 +613,7 @@ impl<'a> StudioState<'a> {
     }
 
     fn draw_footer(&self, frame: &mut Frame, area: Rect) {
-        let tab_hint = if self.has_multi_bundle { "Tab Bundle │ " } else { "" };
+        let tab_hint = if self.has_multi_bundle() { "Tab Bundle │ " } else { "" };
         let txt = format!(
             " ↑↓/jk Select │ ←→/p Palette │ {}Enter/f Fullscreen │ Space Pause │ -/+ Speed │ / Search │ s Shuffle │ r Random │ ? Help │ q Quit",
             tab_hint
@@ -671,13 +690,16 @@ fn run_tui_studio(
         let now = Instant::now();
         let dt = (now - last_tick).as_secs_f64().min(0.1);
         last_tick = now;
+        state.last_dt = dt;
         if !state.paused {
             state.sim_time += dt * state.speed;
         }
 
         session.terminal.draw(|frame| state.render_studio(frame))?;
         let graphics = if state.mode == StudioMode::Fullscreen {
-            crate::terminal::set_active_kitty_cleanup(state.preview_surface.graphics_cleanup().to_vec());
+            if let Some(cleanup) = state.preview_surface.take_cleanup_if_dirty() {
+                crate::terminal::set_active_kitty_cleanup(cleanup);
+            }
             state.preview_surface.take_graphics()
         } else {
             let _ = state.preview_surface.take_graphics();
@@ -869,10 +891,10 @@ pub fn run_cli(title: &str, entries: &[AnimationMeta]) -> i32 {
     let fps = args.fps.max(1);
     let opts = AirflowOpts {
         model: args.model.clone(),
-        render: args.render.clone(),
-        up: args.up.clone(),
+        render: args.render,
+        up: args.up,
     };
-    let has_airflow_opts = opts.model.is_some() || opts.render.is_some() || opts.up.is_some();
+    let has_airflow_opts = opts.has_any();
 
     if args.list {
         println!("{}", format_list(title, entries));

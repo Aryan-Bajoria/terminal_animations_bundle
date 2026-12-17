@@ -4,7 +4,6 @@
 //! to a unit bounding box and places it in the tunnel; the loaders only parse,
 //! sanitize and (optionally) re-orient from z-up.
 
-use anim_core::py_mod_f64;
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::f64::consts::PI;
@@ -711,7 +710,7 @@ pub fn prepare(mesh: &Mesh, on_floor: bool, yaw_deg: f64) -> Result<Mesh, String
     let mut verts = mesh.verts.clone();
     let mut tris = mesh.tris.clone();
 
-    let yaw = py_mod_f64(yaw_deg, 360.0);
+    let yaw = yaw_deg.rem_euclid(360.0);
     if yaw != 0.0 {
         let (c, s) = if (yaw - 90.0).abs() == 0.0 {
             (0.0, 1.0)

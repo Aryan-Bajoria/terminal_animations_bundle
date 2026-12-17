@@ -1,6 +1,6 @@
 use anim_core::{
-    add_rgb, build_oklab_lut, clamp, hash2d, lerp_rgb, py_mod_f64, py_mod_i32, scale_rgb,
-    smoothstep, AirflowOpts, Animation, AnimationMeta, BoxStyle, Rgb, Surface,
+    add_rgb, build_oklab_lut, hash2d, lerp_rgb, scale_rgb,
+    smoothstep, AirflowOpts, AnimError, Animation, AnimationMeta, BoxStyle, Rgb, Surface,
 };
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::{PI, TAU};
@@ -266,11 +266,7 @@ fn build_scene_cache(
     let tree_bot = (tree_top + 6).max(ground_y - trunk_h - 1);
     let tree_h = 6.max(tree_bot - tree_top + 1);
 
-    let max_hw = clamp(
-        (cols as f64 * 0.23).min(tree_h as f64 * 0.92),
-        9.0,
-        25.0,
-    ) as i32;
+    let max_hw = ((cols as f64 * 0.23).min(tree_h as f64 * 0.92)).clamp(9.0, 25.0) as i32;
     let num_tiers = if tree_h >= 18 { 5 } else { 4 };
 
     let pine_max = (pine_lut.len() - 1) as f64;
@@ -323,7 +319,7 @@ fn build_scene_cache(
             if row_hw <= 1 {
                 depth = depth.max(0.72);
             }
-            depth = clamp(depth, 0.05, 0.96);
+            depth = depth.clamp(0.05, 0.96);
 
             let is_edge = dx.abs() == row_hw;
             let is_skirt = tier_u > 0.78 && au > 0.42;
@@ -545,7 +541,7 @@ fn build_scene_cache(
                 let iy = y + 1;
                 if 1 <= ix && ix < cols - 1 && 1 <= iy && iy < tree_bot && !needle_lookup.contains(&(ix, iy)) {
                     let drop_len = if tree_h >= 18
-                        && py_mod_i32(y, 2) == 0
+                        && y.rem_euclid(2) == 0
                         && !needle_lookup.contains(&(ix, iy + 1))
                     {
                         2
@@ -872,7 +868,7 @@ fn draw_detailed_decor(surf: &mut Surface, d: &DetailedDecor, spec: &PaletteSpec
     let gold = spec.star_ray;
     let core = spec.star_core;
     let pulse = 0.5 + 0.5 * (t * 3.4 + d.phase).sin();
-    let step = py_mod_i32((t * 4.0 + d.phase) as i32, 4) as usize;
+    let step = ((t * 4.0 + d.phase) as i32).rem_euclid(4) as usize;
 
     match d.kind {
         DecorKind::Candle => {
@@ -979,7 +975,7 @@ fn draw_gift(surf: &mut Surface, gift: &GiftBox, spec: &PaletteSpec, t: f64) {
         );
         for rx in (x + 1)..(x + w - 1) {
             if rx != mid_x {
-                let pat = if py_mod_i32(rx + ry + glint, 3) == 0 {
+                let pat = if (rx + ry + glint).rem_euclid(3) == 0 {
                     '▒'
                 } else {
                     '░'
@@ -1042,17 +1038,18 @@ impl Animation for ChristmasTreeAnim {
             None => true,
         };
         if rebuild {
-            self.cache = Some(build_scene_cache(
+            self.halo_glow.resize(surf.cols * surf.rows, None);
+        }
+        let cache = match &self.cache {
+            Some(c) if c.cols == surf.cols && c.rows == surf.rows => c,
+            _ => self.cache.insert(build_scene_cache(
                 surf.cols,
                 surf.rows,
                 self.spec,
                 &self.pine_lut,
                 &self.snow_lut,
-            ));
-            self.halo_glow.resize(surf.cols * surf.rows, None);
-        }
-
-        let cache = self.cache.as_ref().unwrap();
+            )),
+        };
         let cols_u = cache.cols;
         let rows_u = cache.rows;
         let cols = cols_u as i32;
@@ -1084,7 +1081,7 @@ impl Animation for ChristmasTreeAnim {
         let trail_fg = self.snow_lut[(snow_max as f64 * 0.48) as usize];
         for sc in &cache.snow_columns {
             let span = (rows + 6) as f64;
-            let head_f = py_mod_f64(sc.phase + t * sc.speed, span);
+            let head_f = (sc.phase + t * sc.speed).rem_euclid(span);
             let hy = head_f as i32;
             let sway = ((t * 1.15 + sc.phase).sin() * sc.drift_amp).round() as i32;
             let hx = sc.x + sway;
@@ -1200,7 +1197,7 @@ impl Animation for ChristmasTreeAnim {
         let tinsel_max = (self.tinsel_lut.len() - 1) as f64;
         for (idx_tc, tc) in cache.tinsel.iter().enumerate() {
             let wave = 0.5 + 0.5 * (tc.u * 8.5 - t * 3.8 + tc.garland_idx as f64 * 2.1).sin();
-            let fg = self.tinsel_lut[(clamp(wave, 0.0, 1.0) * tinsel_max) as usize];
+            let fg = self.tinsel_lut[(wave.clamp(0.0, 1.0) * tinsel_max) as usize];
             if idx_tc % 5 == 0 && wave > 0.62 {
                 let bead_c = self.spec.light_colors
                     [(idx_tc / 5 + tc.garland_idx) % self.spec.light_colors.len()];
@@ -1305,7 +1302,7 @@ impl Animation for ChristmasTreeAnim {
     }
 }
 
-pub fn build(palette: &str, _opts: &AirflowOpts) -> Result<Box<dyn Animation>, String> {
+pub fn build(palette: &str, _opts: &AirflowOpts) -> Result<Box<dyn Animation>, AnimError> {
     let spec = palette_spec(palette);
     let pine_lut = build_oklab_lut(spec.pine_stops, 64);
     let tinsel_lut = build_oklab_lut(spec.tinsel_stops, 48);

@@ -1,6 +1,6 @@
 use anim_core::{
-    build_oklab_lut, clamp, hash2d, lerp_rgb, py_mod_f64, py_mod_i32, smoothstep, value_noise2d,
-    AirflowOpts, Animation, AnimationMeta, Rgb, Surface, BAYER4, SHADE_BLOCKS, SPARKLE_GLYPHS,
+    build_oklab_lut, hash2d, lerp_rgb, smoothstep, value_noise2d,
+    AirflowOpts, AnimError, Animation, AnimationMeta, Rgb, Surface, BAYER4, SHADE_BLOCKS, SPARKLE_GLYPHS,
 };
 use std::f64::consts::{PI, TAU};
 
@@ -151,9 +151,9 @@ impl GlassBaubleAnim {
         let m_max = (self.gold_lut.len() - 1) as f64;
         let s_max = (self.spec_lut.len() - 1) as f64;
 
-        let cap_h = clamp(radius * 0.28, 2.0, 3.0);
+        let cap_h = (radius * 0.28).clamp(2.0, 3.0);
         let max_cord = (rows as f64 - 2.0 * radius - cap_h - 2.2).max(1.2);
-        let cord_len = clamp(rows as f64 * cord_frac, 1.2, max_cord);
+        let cord_len = (rows as f64 * cord_frac).clamp(1.2, max_cord);
         let pivot_len = cord_len + cap_h + radius;
 
         // Harmonic pendulum swing + gentle axial spin
@@ -197,7 +197,7 @@ impl GlassBaubleAnim {
         for gy in 1..rows.min(ring_row) {
             let frac = (gy as f64 - 0.3) / span_y;
             let gx = (ax + (ring_x - ax) * frac).round() as i32;
-            let braid = py_mod_i32(gy + (t * 2.2) as i32 + belt_style, 3);
+            let braid = (gy + (t * 2.2) as i32 + belt_style).rem_euclid(3);
             let ch = if braid == 0 {
                 ':'
             } else if braid == 1 {
@@ -231,7 +231,7 @@ impl GlassBaubleAnim {
         let win_cx = -0.40 + 0.07 * sin_th;
         let win_cy = -0.44;
 
-        let belt_half = clamp((1.40 * inv_r).max(0.19), 0.19, 0.25);
+        let belt_half = ((1.40 * inv_r).max(0.19)).clamp(0.19, 0.25);
         let caustic_cx = 0.14 + 0.17 * sin_th;
         let caustic_cy = 0.56;
 
@@ -259,7 +259,7 @@ impl GlassBaubleAnim {
 
                 let nz = (1.0 - r2).max(0.0).sqrt();
 
-                let ndotl = clamp(-0.52 * nx - 0.54 * ny + 0.66 * nz, 0.0, 1.0);
+                let ndotl = (-0.52 * nx - 0.54 * ny + 0.66 * nz).clamp(0.0, 1.0);
                 let fresnel = (1.0 - nz).powf(2.2);
 
                 // 2a. Exact 1-cell-thin directional contour rim via 4-neighbor boundary test
@@ -273,7 +273,7 @@ impl GlassBaubleAnim {
                     let ch = contour_glyph(nx, ny);
                     let caustic_rim =
                         smoothstep(0.15, 0.90, ny) * smoothstep(-0.2, 0.65, nx);
-                    let rim_bright = clamp(0.45 + 0.55 * ndotl + 0.42 * caustic_rim, 0.0, 1.0);
+                    let rim_bright = (0.45 + 0.55 * ndotl + 0.42 * caustic_rim).clamp(0.0, 1.0);
                     let fg = if caustic_rim > 0.38 {
                         lerp_rgb(
                             self.glass_lut[(rim_bright * g_max) as usize],
@@ -342,12 +342,12 @@ impl GlassBaubleAnim {
                 // 2c. Rotating equatorial ornate filigree belt
                 let lnx = lx * inv_r;
                 let lny = ly * inv_r;
-                let lat = clamp(lny, -1.0, 1.0).asin();
+                let lat = lny.clamp(-1.0, 1.0).asin();
                 if lat.abs() <= belt_half {
                     let lon = lnx.atan2(nz.max(0.04)) + spin_phase;
-                    let u = py_mod_f64(lon * 3.0 / PI, 1.0);
+                    let u = (lon * 3.0 / PI).rem_euclid(1.0);
                     let du = (u - 0.5).abs() * 2.0;
-                    let belt_lit = clamp(0.28 + 0.72 * ndotl + 0.18 * fresnel, 0.0, 1.0);
+                    let belt_lit = (0.28 + 0.72 * ndotl + 0.18 * fresnel).clamp(0.0, 1.0);
                     let fg = self.gold_lut[(belt_lit * m_max) as usize];
 
                     let (ch, attrs) = if belt_style == 1 {
@@ -453,7 +453,7 @@ impl GlassBaubleAnim {
                 let bayer = bayer_row[(x & 3) as usize];
 
                 if caustic > 0.16 {
-                    let c_dither = clamp(caustic + bayer * 0.18, 0.0, 1.0);
+                    let c_dither = (caustic + bayer * 0.18).clamp(0.0, 1.0);
                     let fg = self.caustic_lut[(c_dither * c_max) as usize];
                     let (ch, attrs) = if caustic > 0.62 && tw > 0.80 {
                         (if tw > 0.93 { '✦' } else { '✧' }, 1)
@@ -481,12 +481,12 @@ impl GlassBaubleAnim {
                 // Translucent hollow interior with Fresnel glass veil & rare Matrix motes
                 let refract_wave = 0.5 + 0.5 * (nx * 4.5 + ny * 3.8 - t * 1.15 + spin_off).sin();
                 let glass_density = fresnel * 0.68 + ndotl * 0.14 + 0.09 * refract_wave;
-                let dithered = clamp(glass_density + bayer * 0.20, 0.0, 1.0);
+                let dithered = (glass_density + bayer * 0.20).clamp(0.0, 1.0);
 
                 if dithered > 0.30 {
                     let idx = if dithered > 0.60 { 2 } else { 1 };
                     let fg = self.glass_lut
-                        [(clamp(0.18 + dithered * 0.72, 0.0, 1.0) * g_max) as usize];
+                        [((0.18 + dithered * 0.72).clamp(0.0, 1.0) * g_max) as usize];
                     let attrs = if dithered > 0.52 { 0 } else { 2 };
                     surf.set_glyph(x, y, SHADE_BLOCKS[idx], Some(fg), attrs);
                 } else if tw > 0.93 && hash2d(x, y, 59) > 0.58 {
@@ -517,7 +517,7 @@ impl GlassBaubleAnim {
             for dx_col in -hc..=hc {
                 let gx = row_cx + dx_col;
                 let u = dx_col as f64 / 1.max(hc) as f64;
-                let shade = clamp(0.68 - 0.42 * u + 0.10 * cos_th, 0.0, 1.0);
+                let shade = (0.68 - 0.42 * u + 0.10 * cos_th).clamp(0.0, 1.0);
                 let fg = self.gold_lut[(shade * m_max) as usize];
                 let (ch, attrs) = if row_idx == 0 {
                     if dx_col == -hc {
@@ -615,7 +615,7 @@ impl Animation for GlassBaubleAnim {
 
         let mut rendered: Vec<RenderedBauble> = Vec::with_capacity(3);
         if cols >= 66 && rows >= 16 {
-            let radius = clamp((rows as f64 * 0.23).min(cols as f64 * 0.056), 3.8, 8.8);
+            let radius = ((rows as f64 * 0.23).min(cols as f64 * 0.056)).clamp(3.8, 8.8);
             const SPECS: [BaubleParams; 3] = [
                 BaubleParams {
                     ax_frac: 0.215,
@@ -670,7 +670,7 @@ impl Animation for GlassBaubleAnim {
                 ));
             }
         } else {
-            let radius = clamp((rows as f64 * 0.30).min((cols as f64 * 0.5) * 0.34), 4.0, 11.2);
+            let radius = ((rows as f64 * 0.30).min((cols as f64 * 0.5) * 0.34)).clamp(4.0, 11.2);
             rendered.push(self.draw_bauble(
                 surf,
                 t,
@@ -701,13 +701,10 @@ impl Animation for GlassBaubleAnim {
         for sn in &self.snow_seeds {
             let sway_amp = if sn.layer == 0 { 1.6 } else { 2.8 };
             let wind_drift = (if sn.layer == 0 { 0.35 } else { 0.70 }) * t;
-            let mx = py_mod_f64(
-                sn.sx_f * cols as f64
+            let mx = (sn.sx_f * cols as f64
                     + wind_drift
-                    + (t * sn.sway_freq + sn.sway_off).sin() * sway_amp,
-                cols as f64,
-            ) as i32;
-            let my = py_mod_f64(sn.sy_f * rows as f64 + t * sn.fall_spd, rows as f64) as i32;
+                    + (t * sn.sway_freq + sn.sway_off).sin() * sway_amp).rem_euclid(cols as f64) as i32;
+            let my = (sn.sy_f * rows as f64 + t * sn.fall_spd).rem_euclid(rows as f64) as i32;
             if my <= 0 || my >= rows - 1 {
                 continue;
             }
@@ -749,11 +746,8 @@ impl Animation for GlassBaubleAnim {
 
         // 5. Sparse floating dust sparkles in quiet open bg=None space
         for ds in &self.dust_seeds {
-            let mx = py_mod_f64(
-                ds.sx_f * cols as f64 + (t * 0.42 + ds.tw_off).sin() * 2.2,
-                cols as f64,
-            ) as i32;
-            let my = py_mod_f64(ds.sy_f * rows as f64 + t * ds.speed, rows as f64) as i32;
+            let mx = (ds.sx_f * cols as f64 + (t * 0.42 + ds.tw_off).sin() * 2.2).rem_euclid(cols as f64) as i32;
+            let my = (ds.sy_f * rows as f64 + t * ds.speed).rem_euclid(rows as f64) as i32;
             if my <= 0 || my >= rows - 1 {
                 continue;
             }
@@ -805,7 +799,7 @@ impl Animation for GlassBaubleAnim {
     }
 }
 
-pub fn build(palette: &str, _opts: &AirflowOpts) -> Result<Box<dyn Animation>, String> {
+pub fn build(palette: &str, _opts: &AirflowOpts) -> Result<Box<dyn Animation>, AnimError> {
     let pdef = palette_def(palette);
     let glass_lut = build_oklab_lut(pdef.glass, 64);
     let caustic_lut = build_oklab_lut(pdef.caustic, 48);

@@ -9,4 +9,6 @@ description = "Shared 60 FPS ANSI surface, OKLab color ramps, synchronized DEC-2
 ratatui.workspace = true
 crossterm.workspace = true
 clap.workspace = true
+
+[target.'cfg(unix)'.dependencies]
 libc.workspace = true

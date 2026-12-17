@@ -6,12 +6,16 @@ use ratatui::{
     widgets::Widget,
 };
 
+pub const ATTR_NORMAL: u8 = 0;
+pub const ATTR_BOLD: u8 = 1;
+pub const ATTR_DIM: u8 = 2;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct AnimCell {
     pub glyph: char,
     pub fg: Option<Rgb>,
     pub bg: Option<Rgb>,
-    /// 0 = normal, 1 = bold, 2 = dim
+    /// Bitmask using [`ATTR_NORMAL`], [`ATTR_BOLD`], and [`ATTR_DIM`].
     pub attrs: u8,
 }
 
@@ -50,6 +54,7 @@ pub struct Surface {
     pub resize_epoch: u64,
     graphics: Vec<u8>,
     graphics_cleanup: Vec<u8>,
+    cleanup_dirty: bool,
 }
 
 impl Surface {
@@ -70,6 +75,7 @@ impl Surface {
             resize_epoch: 1,
             graphics: Vec::new(),
             graphics_cleanup: Vec::new(),
+            cleanup_dirty: false,
         }
     }
 
@@ -247,7 +253,10 @@ impl Surface {
 
     pub fn set_graphics(&mut self, frame: Vec<u8>, cleanup: Vec<u8>) {
         self.graphics = frame;
-        self.graphics_cleanup = cleanup;
+        if self.graphics_cleanup != cleanup {
+            self.graphics_cleanup = cleanup;
+            self.cleanup_dirty = true;
+        }
     }
 
     pub fn take_graphics(&mut self) -> Vec<u8> {
@@ -258,8 +267,20 @@ impl Surface {
         &self.graphics_cleanup
     }
 
+    pub fn take_cleanup_if_dirty(&mut self) -> Option<Vec<u8>> {
+        if self.cleanup_dirty {
+            self.cleanup_dirty = false;
+            Some(self.graphics_cleanup.clone())
+        } else {
+            None
+        }
+    }
+
     pub fn clear_graphics_cleanup(&mut self) {
-        self.graphics_cleanup.clear();
+        if !self.graphics_cleanup.is_empty() {
+            self.graphics_cleanup.clear();
+            self.cleanup_dirty = true;
+        }
     }
 }
 
@@ -298,10 +319,10 @@ impl Widget for SurfaceWidget<'_> {
                 cell.set_bg(bg);
 
                 let mut mods = Modifier::empty();
-                if (ac.attrs & 1) != 0 {
+                if (ac.attrs & ATTR_BOLD) != 0 {
                     mods.insert(Modifier::BOLD);
                 }
-                if (ac.attrs & 2) != 0 {
+                if (ac.attrs & ATTR_DIM) != 0 {
                     mods.insert(Modifier::DIM);
                 }
                 cell.modifier = mods;

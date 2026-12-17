@@ -12,7 +12,7 @@ use std::f64::consts::TAU;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use anim_core::{hash2d, py_mod_f64, py_mod_i32, Rgb};
+use anim_core::{hash2d, Rgb};
 
 use super::camera::{Camera, Pt};
 use super::field::{Flow, H as VOXEL, LIGHT, NX, NY, NZ, X0, X1, Z0, Z1};
@@ -214,7 +214,7 @@ fn build_puff_stamps(max_radius: i32) -> Vec<Vec<(i32, i32, f64)>> {
 }
 
 fn shade_table(lut: &[Rgb]) -> Arc<Vec<u32>> {
-    let mut guard = shade_cache().lock().unwrap();
+    let mut guard = shade_cache().lock().unwrap_or_else(|e| e.into_inner());
     if let Some((ref key, ref tbl)) = *guard {
         if key.as_slice() == lut {
             return Arc::clone(tbl);
@@ -246,7 +246,7 @@ fn shade_table(lut: &[Rgb]) -> Arc<Vec<u32>> {
 
 fn mesh_data(mesh: &Arc<Mesh>) -> Arc<MeshData> {
     {
-        let guard = mesh_cache().lock().unwrap();
+        let guard = mesh_cache().lock().unwrap_or_else(|e| e.into_inner());
         for (m, data) in guard.iter() {
             if Arc::ptr_eq(m, mesh) {
                 return Arc::clone(data);
@@ -254,7 +254,7 @@ fn mesh_data(mesh: &Arc<Mesh>) -> Arc<MeshData> {
         }
     }
     let data = Arc::new(analyse(mesh));
-    let mut guard = mesh_cache().lock().unwrap();
+    let mut guard = mesh_cache().lock().unwrap_or_else(|e| e.into_inner());
     guard.insert(0, (Arc::clone(mesh), Arc::clone(&data)));
     guard.truncate(4);
     data
@@ -358,7 +358,7 @@ fn blur_grid(mut a: Vec<f64>, nu: usize, nv: usize, passes: usize) -> Vec<f64> {
 
 fn shadow_grid(flow: &Arc<Flow>) -> Arc<ShadowGrid> {
     {
-        let guard = shadow_cache().lock().unwrap();
+        let guard = shadow_cache().lock().unwrap_or_else(|e| e.into_inner());
         for (f, data) in guard.iter() {
             if Arc::ptr_eq(f, flow) {
                 return Arc::clone(data);
@@ -366,7 +366,7 @@ fn shadow_grid(flow: &Arc<Flow>) -> Arc<ShadowGrid> {
         }
     }
     let data = Arc::new(build_shadow(flow));
-    let mut guard = shadow_cache().lock().unwrap();
+    let mut guard = shadow_cache().lock().unwrap_or_else(|e| e.into_inner());
     guard.insert(0, (Arc::clone(flow), Arc::clone(&data)));
     guard.truncate(4);
     data
@@ -697,7 +697,7 @@ fn arrow_stamps(scale: f64, width: usize) -> Arc<ArrowStamps> {
     let length = (ARROW_LEN * scale).max(2.5);
     let key = ((length * 16.0) as i32, width);
     {
-        let guard = stamp_cache().lock().unwrap();
+        let guard = stamp_cache().lock().unwrap_or_else(|e| e.into_inner());
         if let Some((k, ref cached)) = *guard {
             if k == key {
                 return Arc::clone(cached);
@@ -739,7 +739,7 @@ fn arrow_stamps(scale: f64, width: usize) -> Arc<ArrowStamps> {
         out.push(entries);
     }
     let res = Arc::new((out, length as usize + 1));
-    let mut guard = stamp_cache().lock().unwrap();
+    let mut guard = stamp_cache().lock().unwrap_or_else(|e| e.into_inner());
     *guard = Some((key, Arc::clone(&res)));
     res
 }
@@ -857,7 +857,7 @@ impl TracerPath {
                 bins.push(bins.last().copied().unwrap_or(0));
             } else {
                 let raw_bin = (dy.atan2(dx) / ang).round() as i32;
-                bins.push(py_mod_i32(raw_bin, ARROW_BINS as i32) as usize);
+                bins.push(raw_bin.rem_euclid(ARROW_BINS as i32) as usize);
             }
             if i > 0 {
                 cum.push(cum[i - 1] + (xs[i] - xs[i - 1]).hypot(ys[i] - ys[i - 1]));
@@ -998,8 +998,12 @@ impl PixelView {
         if pts.len() < 3 {
             return;
         }
-        let near = *pts.iter().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
-        let far = *pts.iter().min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+        let (Some(&near), Some(&far)) = (
+            pts.iter().max_by(|a, b| a.1.total_cmp(&b.1)),
+            pts.iter().min_by(|a, b| a.1.total_cmp(&b.1)),
+        ) else {
+            return;
+        };
         if near.1 - far.1 < 1.0 {
             return;
         }
@@ -1476,7 +1480,7 @@ impl PixelView {
                 let ds = ((q.0 - p.0).powi(2) + (q.1 - p.1).powi(2) + (q.2 - p.2).powi(2)).sqrt();
                 times.push(times[a] + ds / p.3.max(0.15));
             }
-            let t_end = *times.last().unwrap();
+            let t_end = times.last().copied().unwrap_or(0.0);
             let mut sx = Vec::new();
             let mut sy = Vec::new();
             let mut st = Vec::new();
@@ -1672,7 +1676,7 @@ impl PixelView {
 
         for path in &self.paths {
             let total = path.length;
-            let mut pos = py_mod_f64(t * speed + path.phase, spacing);
+            let mut pos = (t * speed + path.phase).rem_euclid(spacing);
             while pos < total {
                 let s = path.cum.partition_point(|&v| v < pos);
                 if s >= path.cum.len() {
@@ -1741,7 +1745,7 @@ impl PixelView {
         let t1 = st[stop - 1];
         let life = (t1 - t0).max(1e-6);
         let clock = t * RATE * 0.8 + path.phase;
-        let mut pos = t0 + py_mod_f64(clock, PUFF_PERIOD);
+        let mut pos = t0 + clock.rem_euclid(PUFF_PERIOD);
         while pos < t1 {
             let s = start + st[start..stop].partition_point(|&v| v < pos);
             if s >= stop {

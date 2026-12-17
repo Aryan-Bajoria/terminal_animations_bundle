@@ -32,19 +32,9 @@ impl ColorMode {
 }
 
 #[inline]
-pub fn clamp01(v: f64) -> f64 {
-    if v < 0.0 {
-        0.0
-    } else if v > 1.0 {
-        1.0
-    } else {
-        v
-    }
-}
-
-#[inline]
+#[must_use]
 pub fn lerp_rgb(c1: Rgb, c2: Rgb, t: f64) -> Rgb {
-    let t = clamp01(t);
+    let t = t.clamp(0.0, 1.0);
     (
         (c1.0 as f64 + (c2.0 as f64 - c1.0 as f64) * t + 0.5) as u8,
         (c1.1 as f64 + (c2.1 as f64 - c1.1 as f64) * t + 0.5) as u8,
@@ -83,7 +73,7 @@ fn srgb_to_lin(c: f64) -> f64 {
 
 #[inline]
 fn lin_to_srgb(c: f64) -> u8 {
-    let c = clamp01(c);
+    let c = c.clamp(0.0, 1.0);
     let v = if c <= 0.0031308 {
         12.92 * c
     } else {

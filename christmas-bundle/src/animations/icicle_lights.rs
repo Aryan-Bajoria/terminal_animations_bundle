@@ -1,7 +1,5 @@
-use std::collections::HashMap;
-
 use anim_core::{
-    build_oklab_lut, clamp, hash2d, lerp_rgb, py_mod_f64, smoothstep, value_noise2d, AirflowOpts,
+    build_oklab_lut, hash2d, lerp_rgb, smoothstep, value_noise2d, AirflowOpts, AnimError,
     Animation, AnimationMeta, Rgb, Surface, SPARKLE_GLYPHS,
 };
 
@@ -76,7 +74,7 @@ struct Layout {
     rows: usize,
     eave_rows: i32,
     icicles: Vec<Icicle>,
-    root_lookup: HashMap<i32, usize>,
+    root_lookup: Vec<Option<usize>>,
     stars: Vec<(i32, i32, f64)>,
 }
 
@@ -158,7 +156,7 @@ fn build_layout(cols_u: usize, rows_u: usize) -> Layout {
     let step = usable_w as f64 / target_count.max(1) as f64;
 
     let mut icicles: Vec<Icicle> = Vec::new();
-    let mut root_lookup: HashMap<i32, usize> = HashMap::new();
+    let mut root_lookup: Vec<Option<usize>> = vec![None; cols_u];
     let mut last_right: i32 = -2;
 
     for idx in 0..target_count {
@@ -168,7 +166,7 @@ fn build_layout(cols_u: usize, rows_u: usize) -> Layout {
         cx = cx.clamp(2, (cols - 3).max(2));
 
         let curtain = 0.5 + 0.5 * (idx as f64 * 1.15 + 0.6).sin();
-        let len_mix = clamp(curtain * 0.55 + hash2d(idx, 23, 37) * 0.45, 0.0, 1.0);
+        let len_mix = (curtain * 0.55 + hash2d(idx, 23, 37) * 0.45).clamp(0.0, 1.0);
         let mut length = (min_icicle_len as f64
             + len_mix * (upper_icicle_len - min_icicle_len) as f64)
             .round() as i32;
@@ -217,11 +215,13 @@ fn build_layout(cols_u: usize, rows_u: usize) -> Layout {
 
         let ic_index = icicles.len();
         for &rx in top_span {
-            root_lookup.insert(rx, ic_index);
+            if let Some(slot) = usize::try_from(rx).ok().and_then(|i| root_lookup.get_mut(i)) {
+                *slot = Some(ic_index);
+            }
         }
 
         let period = 2.8 + hash2d(idx, 41, 53) * 1.6;
-        let phase_frac = py_mod_f64(idx as f64 * PHI_INV + hash2d(idx, 61, 71) * 0.14, 1.0);
+        let phase_frac = (idx as f64 * PHI_INV + hash2d(idx, 61, 71) * 0.14).rem_euclid(1.0);
         let phase_offset = phase_frac * period;
         let pulse_speed = 11.5 + hash2d(idx, 83, 97) * 5.8;
         let trail_len = 4.6 + length as f64 * 0.36;
@@ -327,15 +327,10 @@ impl Animation for IcicleLights {
         let cols_u = surf.cols;
         let rows_u = surf.rows;
 
-        let needs_rebuild = match &self.cached_layout {
-            Some(l) => l.cols != cols_u || l.rows != rows_u,
-            None => true,
+        let layout = match &self.cached_layout {
+            Some(l) if l.cols == cols_u && l.rows == rows_u => l,
+            _ => self.cached_layout.insert(build_layout(cols_u, rows_u)),
         };
-        if needs_rebuild {
-            self.cached_layout = Some(build_layout(cols_u, rows_u));
-        }
-
-        let layout = self.cached_layout.as_ref().unwrap();
         let cols = cols_u as i32;
         let rows = rows_u as i32;
         let eave_rows = layout.eave_rows;
@@ -363,7 +358,7 @@ impl Animation for IcicleLights {
             let drift = 0.5 + 0.5 * (x as f64 * 0.17 + ridge * 2.6).sin();
 
             // Top snow crest row (y = 0)
-            let crest = clamp(ridge * 0.58 + drift * 0.30 + fine * 0.12, 0.0, 1.0);
+            let crest = (ridge * 0.58 + drift * 0.30 + fine * 0.12).clamp(0.0, 1.0);
             if crest > 0.74 {
                 let glint = hash2d(x, slow_tick, 88) > 0.968;
                 let ch = if glint {
@@ -396,7 +391,7 @@ impl Animation for IcicleLights {
 
             // Heavy snowpack ledge (y = 1 when eave_rows >= 3)
             if eave_rows >= 3 {
-                let pack = clamp(0.40 + ridge * 0.44 + fine * 0.16, 0.0, 1.0);
+                let pack = (0.40 + ridge * 0.44 + fine * 0.16).clamp(0.0, 1.0);
                 if pack > 0.74 {
                     let ch = if pack > 0.88 { '█' } else { '▓' };
                     surf.set_glyph(
@@ -416,7 +411,10 @@ impl Animation for IcicleLights {
             }
 
             // Dark timber/slate eave fascia with crystalline icicle root collars
-            if let Some(&ic_idx) = layout.root_lookup.get(&x) {
+            if let Some(ic_idx) = usize::try_from(x)
+                .ok()
+                .and_then(|i| layout.root_lookup.get(i).copied().flatten())
+            {
                 let ic = &layout.icicles[ic_idx];
                 let ch = if x == ic.center_x {
                     if ic.base_width >= 2 {
@@ -511,11 +509,11 @@ impl Animation for IcicleLights {
                     let is_left_spec = col_idx == 0;
 
                     let d_norm = if is_left_spec {
-                        clamp(0.62 + 0.24 * shimmer - 0.14 * rel_y, 0.0, 1.0)
+                        (0.62 + 0.24 * shimmer - 0.14 * rel_y).clamp(0.0, 1.0)
                     } else if row_w == 3 && col_idx == 2 {
-                        clamp(0.16 + 0.12 * shimmer, 0.0, 1.0)
+                        (0.16 + 0.12 * shimmer).clamp(0.0, 1.0)
                     } else {
-                        clamp(0.36 + 0.18 * shimmer - 0.10 * rel_y, 0.0, 1.0)
+                        (0.36 + 0.18 * shimmer - 0.10 * rel_y).clamp(0.0, 1.0)
                     };
 
                     let dormant_fg = self.dormant_lut[((d_norm * d_max as f64) as usize).min(d_max)];
@@ -547,7 +545,7 @@ impl Animation for IcicleLights {
                         surf.set_glyph(x, y, ch, Some(self.head_fg), 1);
                     } else if energy >= 0.36 {
                         let fg = self.pulse_lut
-                            [((clamp(energy, 0.0, 1.0) * p_max as f64) as usize).min(p_max)];
+                            [((energy.clamp(0.0, 1.0) * p_max as f64) as usize).min(p_max)];
                         let ch = if is_tip {
                             if energy > 0.55 {
                                 '+'
@@ -679,7 +677,7 @@ impl Animation for IcicleLights {
                         d_glyph = '·';
                     }
                     let d_fg = self.pulse_lut
-                        [((clamp(0.45 + 0.55 * fade_bottom, 0.0, 1.0) * p_max as f64) as usize).min(p_max)];
+                        [(((0.45 + 0.55 * fade_bottom).clamp(0.0, 1.0) * p_max as f64) as usize).min(p_max)];
                     surf.set_glyph(
                         drop_x,
                         head_iy,
@@ -704,7 +702,7 @@ impl Animation for IcicleLights {
                         continue;
                     }
                     let w_fg = self.pulse_lut
-                        [((clamp(w_energy, 0.0, 1.0) * p_max as f64) as usize).min(p_max)];
+                        [((w_energy.clamp(0.0, 1.0) * p_max as f64) as usize).min(p_max)];
                     if w_energy > 0.44 {
                         let w_glyph = if w_off == 1 { '+' } else { '·' };
                         surf.set_glyph(drop_x, wy, w_glyph, Some(w_fg), 0);
@@ -718,6 +716,6 @@ impl Animation for IcicleLights {
     }
 }
 
-pub fn build(palette: &str, _opts: &AirflowOpts) -> Result<Box<dyn Animation>, String> {
+pub fn build(palette: &str, _opts: &AirflowOpts) -> Result<Box<dyn Animation>, AnimError> {
     Ok(Box::new(IcicleLights::new(palette)))
 }

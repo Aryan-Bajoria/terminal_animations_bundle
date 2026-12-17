@@ -1,5 +1,5 @@
 use anim_core::{
-    build_oklab_lut, clamp, hash2d, py_mod_f64, py_mod_i32, scale_rgb, smoothstep, AirflowOpts,
+    build_oklab_lut, hash2d, scale_rgb, smoothstep, AirflowOpts, AnimError,
     Animation, AnimationMeta, Rgb, Surface, BAYER4, SHADE_BLOCKS, SPARKLE_GLYPHS,
 };
 use std::f64::consts::TAU;
@@ -118,13 +118,9 @@ struct SceneCache {
 impl SceneCache {
     fn new(cols: usize, rows: usize) -> Self {
         let n_cells = cols * rows;
-        let scale = clamp(
-            ((cols as f64 * 0.5) / 55.0).min(rows as f64 / 36.0),
-            0.72,
-            1.25,
-        );
+        let scale = (((cols as f64 * 0.5) / 55.0).min(rows as f64 / 36.0)).clamp(0.72, 1.25);
         let n_swags = if cols >= 68 { 3 } else { 2 };
-        let sag_rows = clamp(rows as f64 * 0.11, 2.2, 4.4);
+        let sag_rows = (rows as f64 * 0.11).clamp(2.2, 4.4);
 
         let strands = Self::build_strands(cols);
         let orbs = Self::build_orbs(cols, scale, strands.len());
@@ -154,12 +150,12 @@ impl SceneCache {
             let ii = i as i32;
             let u = (i as f64 + 0.5) / n_strands as f64;
             let jitter = (hash2d(ii, 11, 101) - 0.5) * (0.35 / n_strands as f64);
-            let x_frac = clamp(0.06 + u * 0.88 + jitter, 0.05, 0.95);
+            let x_frac = (0.06 + u * 0.88 + jitter).clamp(0.05, 0.95);
             let hem_wave = 0.5 + 0.5 * (i as f64 * 1.65 + 0.4).sin();
             let y_end_frac = 0.38 + hem_wave * 0.46 + hash2d(ii, 23, 101) * 0.06;
             strands.push(StrandSpec {
                 x_frac,
-                y_end_frac: clamp(y_end_frac, 0.34, 0.90),
+                y_end_frac: y_end_frac.clamp(0.34, 0.90),
                 sway_amp: 0.55 + hash2d(ii, 31, 101) * 0.85,
                 sway_freq: 0.55 + hash2d(ii, 41, 101) * 0.45,
                 phase: hash2d(ii, 53, 101) * TAU,
@@ -181,12 +177,8 @@ impl SceneCache {
             let ii = i as i32;
             let gx = (i as f64 + 0.5) / far_count as f64;
             let gy = (i as f64 * 0.6180339887) % 1.0;
-            let x_frac = clamp(
-                0.08 + gx * 0.84 + (hash2d(ii, 5, 202) - 0.5) * 0.06,
-                0.07,
-                0.93,
-            );
-            let y_frac = clamp(0.20 + gy * 0.64, 0.18, 0.86);
+            let x_frac = (0.08 + gx * 0.84 + (hash2d(ii, 5, 202) - 0.5) * 0.06).clamp(0.07, 0.93);
+            let y_frac = (0.20 + gy * 0.64).clamp(0.18, 0.86);
             orbs.push(OrbSpec {
                 plane: 0,
                 strand_idx: -1,
@@ -223,11 +215,7 @@ impl SceneCache {
                 } else {
                     0.19 + gy * 0.67
                 },
-                x_frac: clamp(
-                    0.08 + gx * 0.84 + (hash2d(ii, 7, 303) - 0.5) * 0.05,
-                    0.06,
-                    0.94,
-                ),
+                x_frac: (0.08 + gx * 0.84 + (hash2d(ii, 7, 303) - 0.5) * 0.05).clamp(0.06, 0.94),
                 radius: (1.95 + hash2d(ii, 15, 303) * 1.05) * scale,
                 family: (i + 2) % 4,
                 freq: 0.34 + hash2d(ii, 19, 303) * 0.28,
@@ -249,7 +237,7 @@ impl SceneCache {
             orbs.push(OrbSpec {
                 plane: 2,
                 strand_idx: s_idx,
-                u: clamp(0.24 + gy * 0.68, 0.20, 0.94),
+                u: (0.24 + gy * 0.68).clamp(0.20, 0.94),
                 x_frac: 0.5,
                 radius: (1.35 + hash2d(ii, 12, 404) * 0.65) * scale,
                 family: (i * 5 + 2) % 4,
@@ -362,15 +350,10 @@ impl Animation for FairyBokehAnim {
     fn render(&mut self, surf: &mut Surface, t: f64, _dt: f64) {
         let cols_u = surf.cols;
         let rows_u = surf.rows;
-        let rebuild = match &self.cache {
-            Some(c) => c.cols != cols_u || c.rows != rows_u,
-            None => true,
+        let sc = match &mut self.cache {
+            Some(c) if c.cols == cols_u && c.rows == rows_u => c,
+            _ => self.cache.insert(SceneCache::new(cols_u, rows_u)),
         };
-        if rebuild {
-            self.cache = Some(SceneCache::new(cols_u, rows_u));
-        }
-
-        let sc = self.cache.as_mut().unwrap();
         let cols = cols_u as i32;
         let rows = rows_u as i32;
         let lut_max = (LUT_SIZE - 1) as f64;
@@ -446,7 +429,7 @@ impl Animation for FairyBokehAnim {
             };
 
             let anchor_x = x_frac * (cols - 1) as f64;
-            let ax_int = clamp(anchor_x.round(), 0.0, (cols - 1) as f64) as i32;
+            let ax_int = (anchor_x.round()).clamp(0.0, (cols - 1) as f64) as i32;
             let (y_wire, _, _) = catenary_y(ax_int, cols, n_swags, sag_rows, 0.25, t, 0.0);
             let y_start = y_wire.round() as i32 + 1;
             let y_end = (rows - 1).min((y_end_frac * rows as f64).round() as i32);
@@ -454,7 +437,7 @@ impl Animation for FairyBokehAnim {
             strand_top_xy.push((anchor_x, y_start as f64, y_end as f64));
 
             let lut = &self.luts[family];
-            let pulse_pos = py_mod_f64(t * pulse_speed + pulse_phase, pulse_period) - 2.0;
+            let pulse_pos = (t * pulse_speed + pulse_phase).rem_euclid(pulse_period) - 2.0;
 
             for y in y_start..=y_end {
                 let frac = (y - y_start) as f64 / span;
@@ -472,7 +455,7 @@ impl Animation for FairyBokehAnim {
                     sc.splat(x, y, 1, 0.44, head_glyph, lut[LUT_SIZE - 5], 1, true);
                 } else if (1.1..5.0).contains(&dist_pulse) {
                     let decay = 1.0 - (dist_pulse - 1.1) / 3.9;
-                    let q_idx = (clamp(decay, 0.0, 1.0) * (lut_max * 0.65)) as usize;
+                    let q_idx = (decay.clamp(0.0, 1.0) * (lut_max * 0.65)) as usize;
                     let tail_glyph = if decay > 0.55 {
                         ':'
                     } else if decay > 0.25 {
@@ -490,10 +473,10 @@ impl Animation for FairyBokehAnim {
                         2,
                         true,
                     );
-                } else if py_mod_i32(y + s_idx as i32, 2) == 0 || frac < 0.18 {
+                } else if (y + s_idx as i32).rem_euclid(2) == 0 || frac < 0.18 {
                     let fil_glyph = if (y - y_start) < 2 {
                         '|'
-                    } else if py_mod_i32(y, 3) != 0 {
+                    } else if y.rem_euclid(3) != 0 {
                         ':'
                     } else {
                         '·'
@@ -573,7 +556,7 @@ impl Animation for FairyBokehAnim {
 
             if plane == 0 {
                 // Far plane: soft dim ░ and · halos breathing slowly
-                let base_idx = (clamp(0.28 + energy * 0.40, 0.0, 1.0) * lut_max) as usize;
+                let base_idx = ((0.28 + energy * 0.40).clamp(0.0, 1.0) * lut_max) as usize;
                 let halo_rgb = scale_rgb(lut[base_idx], 0.44);
                 let inner_rgb = scale_rgb(lut[base_idx.saturating_sub(6)], 0.30);
                 for y in y_min..=y_max {
@@ -598,7 +581,7 @@ impl Animation for FairyBokehAnim {
                 }
             } else if plane == 1 {
                 // Mid plane: crisp circular optical lens-aperture bokeh rings
-                let rim_idx = (clamp(0.45 + energy * 0.44, 0.0, 1.0) * lut_max) as usize;
+                let rim_idx = ((0.45 + energy * 0.44).clamp(0.0, 1.0) * lut_max) as usize;
                 let rim_rgb = scale_rgb(lut[rim_idx], 0.76);
                 let feather_rgb = scale_rgb(lut[rim_idx.saturating_sub(10)], 0.46);
                 let core_rgb = scale_rgb(lut[rim_idx.saturating_sub(16)], 0.24);
@@ -625,7 +608,7 @@ impl Animation for FairyBokehAnim {
                             } else if ring_val > 0.68 {
                                 if energy > 0.56 { SHADE_MID } else { '○' }
                             } else if ring_val > 0.42 {
-                                if py_mod_i32(x + y, 3) == 0 {
+                                if (x + y).rem_euclid(3) == 0 {
                                     '◦'
                                 } else {
                                     SHADE_SOFT
@@ -648,7 +631,7 @@ impl Animation for FairyBokehAnim {
                 }
             } else {
                 // Near plane: bright bold sparkling bulbs + vertical Matrix light-trail tails
-                let core_idx = (clamp(0.70 + energy * 0.30, 0.0, 1.0) * lut_max) as usize;
+                let core_idx = ((0.70 + energy * 0.30).clamp(0.0, 1.0) * lut_max) as usize;
                 let mid_idx = core_idx.saturating_sub(10);
                 let outer_idx = core_idx.saturating_sub(20);
                 let core_rgb = lut[core_idx];
@@ -675,7 +658,7 @@ impl Animation for FairyBokehAnim {
                                     SPARKLE_GLYPHS[4]
                                 }
                             } else {
-                                NEAR_CORES[py_mod_i32(shimmer_tick + x + y, NEAR_CORES.len() as i32)
+                                NEAR_CORES[(shimmer_tick + x + y).rem_euclid(NEAR_CORES.len() as i32)
                                     as usize]
                             };
                             sc.splat(x, y, 2, 0.96, glyph, core_rgb, 1, true);
@@ -763,7 +746,7 @@ impl Animation for FairyBokehAnim {
     }
 }
 
-pub fn build(palette: &str, _opts: &AirflowOpts) -> Result<Box<dyn Animation>, String> {
+pub fn build(palette: &str, _opts: &AirflowOpts) -> Result<Box<dyn Animation>, AnimError> {
     let spec = palette_spec(palette);
     let wire_rgb = spec.wire;
     let wire_dim = scale_rgb(wire_rgb, 0.72);
