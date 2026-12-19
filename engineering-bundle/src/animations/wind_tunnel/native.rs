@@ -169,23 +169,29 @@ struct ShadowGrid {
 type ArrowPixels = Vec<Vec<Vec<(isize, Vec<u32>)>>>;
 type ArrowStamps = (Vec<Vec<(isize, f64)>>, usize);
 
-fn shade_cache() -> &'static Mutex<Option<(Vec<Rgb>, Arc<Vec<u32>>)>> {
-    static CACHE: OnceLock<Mutex<Option<(Vec<Rgb>, Arc<Vec<u32>>)>>> = OnceLock::new();
+type ShadeCacheEntry = Option<(Vec<Rgb>, Arc<Vec<u32>>)>;
+type MeshCacheEntry = (Arc<Mesh>, Arc<MeshData>);
+type ShadowCacheEntry = (Arc<Flow>, Arc<ShadowGrid>);
+type StampCacheEntry = Option<((i32, usize), Arc<ArrowStamps>)>;
+type CoverageRow = (usize, usize, usize, Vec<(usize, f64)>);
+
+fn shade_cache() -> &'static Mutex<ShadeCacheEntry> {
+    static CACHE: OnceLock<Mutex<ShadeCacheEntry>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(None))
 }
 
-fn mesh_cache() -> &'static Mutex<Vec<(Arc<Mesh>, Arc<MeshData>)>> {
-    static CACHE: OnceLock<Mutex<Vec<(Arc<Mesh>, Arc<MeshData>)>>> = OnceLock::new();
+fn mesh_cache() -> &'static Mutex<Vec<MeshCacheEntry>> {
+    static CACHE: OnceLock<Mutex<Vec<MeshCacheEntry>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-fn shadow_cache() -> &'static Mutex<Vec<(Arc<Flow>, Arc<ShadowGrid>)>> {
-    static CACHE: OnceLock<Mutex<Vec<(Arc<Flow>, Arc<ShadowGrid>)>>> = OnceLock::new();
+fn shadow_cache() -> &'static Mutex<Vec<ShadowCacheEntry>> {
+    static CACHE: OnceLock<Mutex<Vec<ShadowCacheEntry>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-fn stamp_cache() -> &'static Mutex<Option<((i32, usize), Arc<ArrowStamps>)>> {
-    static CACHE: OnceLock<Mutex<Option<((i32, usize), Arc<ArrowStamps>)>>> = OnceLock::new();
+fn stamp_cache() -> &'static Mutex<StampCacheEntry> {
+    static CACHE: OnceLock<Mutex<StampCacheEntry>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(None))
 }
 
@@ -507,11 +513,7 @@ fn clip_segment(a: Pt, b: Pt, eye: Pt, fwd: Pt) -> Option<(Pt, Pt)> {
     }
 }
 
-fn coverage_rows(
-    poly: &[(f64, f64)],
-    w: usize,
-    h: usize,
-) -> Vec<(usize, usize, usize, Vec<(usize, f64)>)> {
+fn coverage_rows(poly: &[(f64, f64)], w: usize, h: usize) -> Vec<CoverageRow> {
     let mut edges = Vec::new();
     let n = poly.len();
     for i in 0..n {
@@ -643,16 +645,8 @@ fn homography(src: &[(f64, f64); 4], dst: &[(f64, f64); 4]) -> [f64; 9] {
     out
 }
 
-fn wu_line(
-    img: &mut [u32],
-    w: usize,
-    h: usize,
-    p: Pt,
-    q: Pt,
-    rgb: Rgb,
-    mut a0: f64,
-    mut a1: f64,
-) {
+#[allow(clippy::too_many_arguments)]
+fn wu_line(img: &mut [u32], w: usize, h: usize, p: Pt, q: Pt, rgb: Rgb, mut a0: f64, mut a1: f64) {
     let (mut x0, mut y0) = (p.0, p.1);
     let (mut x1, mut y1) = (q.0, q.1);
     let steep = (y1 - y0).abs() > (x1 - x0).abs();
@@ -806,7 +800,10 @@ fn pick_lines(lines: &[Vec<super::field::FlowPoint>]) -> Vec<(usize, f64)> {
         }
     }
     chosen.sort_by_key(|c| c.0);
-    chosen.into_iter().map(|(li, _, _, tier)| (li, tier)).collect()
+    chosen
+        .into_iter()
+        .map(|(li, _, _, tier)| (li, tier))
+        .collect()
 }
 
 struct TracerPath {
@@ -941,7 +938,17 @@ impl PixelView {
 
         Self::render_floor(&mut img, width, height, &cam, flow, frame);
         let proj: Vec<Option<Pt>> = mesh.verts.iter().map(|&v| cam.project(v)).collect();
-        Self::render_body(&mut img, &mut zbuf, width, height, &cam, mesh, flow, &proj, surface_lut);
+        Self::render_body(
+            &mut img,
+            &mut zbuf,
+            width,
+            height,
+            &cam,
+            mesh,
+            flow,
+            &proj,
+            surface_lut,
+        );
         Self::render_silhouettes(&mut img, &zbuf, width, height, mesh, &proj);
         let paths = Self::render_streams(&mut img, &zbuf, width, height, &cam, flow, stream_lut);
 
@@ -1035,12 +1042,7 @@ impl PixelView {
                 img[row + fs..row + fe].fill(px);
             }
             for (x, cov) in partial {
-                img[row + x] = pack(
-                    r as u8,
-                    g as u8,
-                    b as u8,
-                    (alpha * cov * 255.0 + 0.5) as u8,
-                );
+                img[row + x] = pack(r as u8, g as u8, b as u8, (alpha * cov * 255.0 + 0.5) as u8);
             }
             let Some(ref hm) = hom else {
                 continue;
@@ -1093,13 +1095,13 @@ impl PixelView {
             let mut sv = sv0 + dsv * lo as f64;
             let gmax_u = (sgrid.gu - 1) as isize;
             let gmax_v = (sgrid.gv - 1) as isize;
-            for i in (row + fs + lo as usize)..(row + fs + hi as usize) {
+            for px in &mut img[(row + fs + lo as usize)..(row + fs + hi as usize)] {
                 let iu = su as isize;
                 let iv = sv as isize;
                 if iu >= 0 && iu <= gmax_u && iv >= 0 && iv <= gmax_v {
                     let lvl = sgrid.grid[iu as usize * sgrid.gv + iv as usize];
                     if lvl > 0 {
-                        img[i] = shades[lvl as usize];
+                        *px = shades[lvl as usize];
                     }
                 }
                 su += dsu;
@@ -1219,8 +1221,10 @@ impl PixelView {
             let (vx0, vy0, vz0) = verts[ia];
             let flip = ux * (ex - vx0) + uy * (ey - vy0) + uz * (ez - vz0) < 0.0;
             let mut attrs = [(0.0_f64, 0.0_f64); 3];
-            for (slot, (&(mut nx, mut ny, mut nz), &vi)) in
-                mdata.corners[ti].iter().zip([ia, ib, ic].iter()).enumerate()
+            for (slot, (&(mut nx, mut ny, mut nz), &vi)) in mdata.corners[ti]
+                .iter()
+                .zip([ia, ib, ic].iter())
+                .enumerate()
             {
                 if flip {
                     nx = -nx;
@@ -1394,8 +1398,7 @@ impl PixelView {
                 let (Some(o1), Some(o2)) = (proj[opp[0]], proj[opp[1]]) else {
                     continue;
                 };
-                if (dx * (o1.1 - ay) - dy * (o1.0 - ax))
-                    * (dx * (o2.1 - ay) - dy * (o2.0 - ax))
+                if (dx * (o1.1 - ay) - dy * (o1.0 - ax)) * (dx * (o2.1 - ay) - dy * (o2.0 - ax))
                     < 0.0
                 {
                     continue;
@@ -1468,10 +1471,7 @@ impl PixelView {
 
         for (li, tier) in pick_lines(&flow.streamlines) {
             let line = &flow.streamlines[li];
-            let proj: Vec<Option<Pt>> = line
-                .iter()
-                .map(|p| cam.project((p.0, p.1, p.2)))
-                .collect();
+            let proj: Vec<Option<Pt>> = line.iter().map(|p| cam.project((p.0, p.1, p.2))).collect();
             let mut times = Vec::with_capacity(line.len());
             times.push(0.0);
             for a in 0..(line.len() - 1) {

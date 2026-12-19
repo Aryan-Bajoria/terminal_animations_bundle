@@ -179,10 +179,22 @@ fn read_f32_le(b: &[u8]) -> f64 {
 
 fn stl_binary(data: &[u8], n: usize) -> (Vec<Vec3>, Vec<Tri>) {
     let slice = &data[84..84 + 50 * n];
-    let iter = slice.chunks_exact(50).map(|r| {
-        let a = (read_f32_le(&r[12..16]), read_f32_le(&r[16..20]), read_f32_le(&r[20..24]));
-        let b = (read_f32_le(&r[24..28]), read_f32_le(&r[28..32]), read_f32_le(&r[32..36]));
-        let c = (read_f32_le(&r[36..40]), read_f32_le(&r[40..44]), read_f32_le(&r[44..48]));
+    let iter = slice.as_chunks::<50>().0.iter().map(|r| {
+        let a = (
+            read_f32_le(&r[12..16]),
+            read_f32_le(&r[16..20]),
+            read_f32_le(&r[20..24]),
+        );
+        let b = (
+            read_f32_le(&r[24..28]),
+            read_f32_le(&r[28..32]),
+            read_f32_le(&r[32..36]),
+        );
+        let c = (
+            read_f32_le(&r[36..40]),
+            read_f32_le(&r[40..44]),
+            read_f32_le(&r[44..48]),
+        );
         (a, b, c)
     });
     index_triangles(iter)
@@ -215,8 +227,8 @@ fn stl_ascii(data: &[u8]) -> (Vec<Vec3>, Vec<Tri>) {
                 }
                 if count == 3 {
                     for k in 0..3 {
-                        let s = std::str::from_utf8(&data[toks[k * 2]..toks[k * 2 + 1]])
-                            .unwrap_or("");
+                        let s =
+                            std::str::from_utf8(&data[toks[k * 2]..toks[k * 2 + 1]]).unwrap_or("");
                         floats.push(s.parse::<f64>().unwrap_or(f64::NAN));
                     }
                     i = p;
@@ -320,14 +332,7 @@ fn spow(c: f64, e: f64) -> f64 {
     }
 }
 
-fn blob(
-    center: Vec3,
-    radii: Vec3,
-    e: f64,
-    lon: usize,
-    lat: usize,
-    name: &str,
-) -> Mesh {
+fn blob(center: Vec3, radii: Vec3, e: f64, lon: usize, lat: usize, name: &str) -> Mesh {
     let (cx, cy, cz) = center;
     let (rx, ry, rz) = radii;
     let mut verts: Vec<Vec3> = vec![(cx, cy + ry, cz)];
@@ -432,7 +437,11 @@ fn merge(name: &str, parts: Vec<Mesh>) -> Mesh {
     for part in parts {
         let off = verts.len();
         verts.extend(part.verts);
-        tris.extend(part.tris.into_iter().map(|(a, b, c)| (a + off, b + off, c + off)));
+        tris.extend(
+            part.tris
+                .into_iter()
+                .map(|(a, b, c)| (a + off, b + off, c + off)),
+        );
     }
     Mesh {
         name: name.to_string(),
@@ -451,8 +460,7 @@ fn naca_profile(u: f64) -> (f64, f64) {
         (CAMBER_M / (CAMBER_P * CAMBER_P)) * (2.0 * CAMBER_P * u - u * u)
     } else {
         let one_m_p = 1.0 - CAMBER_P;
-        (CAMBER_M / (one_m_p * one_m_p))
-            * ((1.0 - 2.0 * CAMBER_P) + 2.0 * CAMBER_P * u - u * u)
+        (CAMBER_M / (one_m_p * one_m_p)) * ((1.0 - 2.0 * CAMBER_P) + 2.0 * CAMBER_P * u - u * u)
     };
     let u2 = u * u;
     let yt = 5.0
@@ -593,12 +601,7 @@ pub fn get_preset(name: &str) -> Option<(fn() -> Mesh, bool)> {
 // Preparation
 // ---------------------------------------------------------------------------
 
-fn cluster(
-    verts: &[Vec3],
-    unit: &[Vec3],
-    tris: &[Tri],
-    g: usize,
-) -> (Vec<Vec3>, Vec<Tri>) {
+fn cluster(verts: &[Vec3], unit: &[Vec3], tris: &[Tri], g: usize) -> (Vec<Vec3>, Vec<Tri>) {
     let gm = g - 1;
     let mut slot_of: HashMap<usize, usize> = HashMap::new();
     let mut sums: Vec<[f64; 4]> = Vec::new();
@@ -670,12 +673,24 @@ fn decimate(verts: &[Vec3], tris: &[Tri], target: usize) -> (Vec<Vec3>, Vec<Tri>
     let mut max_y = f64::NEG_INFINITY;
     let mut max_z = f64::NEG_INFINITY;
     for &(x, y, z) in verts {
-        if x < min_x { min_x = x; }
-        if y < min_y { min_y = y; }
-        if z < min_z { min_z = z; }
-        if x > max_x { max_x = x; }
-        if y > max_y { max_y = y; }
-        if z > max_z { max_z = z; }
+        if x < min_x {
+            min_x = x;
+        }
+        if y < min_y {
+            min_y = y;
+        }
+        if z < min_z {
+            min_z = z;
+        }
+        if x > max_x {
+            max_x = x;
+        }
+        if y > max_y {
+            max_y = y;
+        }
+        if z > max_z {
+            max_z = z;
+        }
     }
     let ext = (max_x - min_x).max(max_y - min_y).max(max_z - min_z);
     if !(ext > 0.0 && ext.is_finite()) {
@@ -741,12 +756,24 @@ pub fn prepare(mesh: &Mesh, on_floor: bool, yaw_deg: f64) -> Result<Mesh, String
     let mut max_y = f64::NEG_INFINITY;
     let mut max_z = f64::NEG_INFINITY;
     for &(x, y, z) in &verts {
-        if x < min_x { min_x = x; }
-        if y < min_y { min_y = y; }
-        if z < min_z { min_z = z; }
-        if x > max_x { max_x = x; }
-        if y > max_y { max_y = y; }
-        if z > max_z { max_z = z; }
+        if x < min_x {
+            min_x = x;
+        }
+        if y < min_y {
+            min_y = y;
+        }
+        if z < min_z {
+            min_z = z;
+        }
+        if x > max_x {
+            max_x = x;
+        }
+        if y > max_y {
+            max_y = y;
+        }
+        if z > max_z {
+            max_z = z;
+        }
     }
     let ext = (max_x - min_x).max(max_y - min_y).max(max_z - min_z);
     if !(ext > 0.0 && ext.is_finite()) || !(1.0 / ext).is_finite() {
@@ -772,10 +799,7 @@ pub fn prepare(mesh: &Mesh, on_floor: bool, yaw_deg: f64) -> Result<Mesh, String
         let c = verts[tc];
         let (ux, uy, uz) = (b.0 - a.0, b.1 - a.1, b.2 - a.2);
         let (vx, vy, vz) = (c.0 - a.0, c.1 - a.1, c.2 - a.2);
-        if (uy * vz - uz * vy) != 0.0
-            || (uz * vx - ux * vz) != 0.0
-            || (ux * vy - uy * vx) != 0.0
-        {
+        if (uy * vz - uz * vy) != 0.0 || (uz * vx - ux * vz) != 0.0 || (ux * vy - uy * vx) != 0.0 {
             kept.push((ta, tb, tc));
         }
     }
@@ -803,7 +827,9 @@ pub fn user_model_dir() -> PathBuf {
     let root = match env::var_os("XDG_DATA_HOME") {
         Some(val) if !val.is_empty() => PathBuf::from(val),
         _ => {
-            let home = env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+            let home = env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("."));
             home.join(".local").join("share")
         }
     };

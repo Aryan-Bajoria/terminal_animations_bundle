@@ -128,10 +128,10 @@ fn solid_from_surface(surf: &[u8]) -> Vec<u8> {
             let edge_ij = i == 0 || i == NX - 1 || j == 0 || j == NY - 1;
             let base = ((i + 1) * PY + j + 1) * PZ + 1;
             if edge_ij {
-                for p in base..base + NZ {
-                    if state[p] == 0 {
-                        state[p] = 2;
-                        stack.push(p);
+                for (offset, cell) in state[base..base + NZ].iter_mut().enumerate() {
+                    if *cell == 0 {
+                        *cell = 2;
+                        stack.push(base + offset);
                     }
                 }
             } else {
@@ -212,11 +212,7 @@ fn distance(solid: &[u8]) -> Vec<f64> {
             let p = ((i + 1) * PY + j + 1) * PZ + 1;
             for k in 0..NZ {
                 let v = state[p + k];
-                out[u + k] = if v >= WALL {
-                    DIST_CAP as f64
-                } else {
-                    v as f64
-                };
+                out[u + k] = if v >= WALL { DIST_CAP as f64 } else { v as f64 };
             }
         }
     }
@@ -252,11 +248,7 @@ fn normals(dist: &[f64]) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     let mut grads: [Vec<f64>; 3] = [Vec::new(), Vec::new(), Vec::new()];
     for (ax, &(stride, period)) in AXES.iter().enumerate() {
         let (plus, minus) = shifted(dist, stride, period);
-        grads[ax] = plus
-            .iter()
-            .zip(minus.iter())
-            .map(|(p, m)| p - m)
-            .collect();
+        grads[ax] = plus.iter().zip(minus.iter()).map(|(p, m)| p - m).collect();
     }
     let mut nx = Vec::with_capacity(N);
     let mut ny = Vec::with_capacity(N);
@@ -565,19 +557,16 @@ fn streamlines(
     lines
 }
 
-fn surface_cp_lum(
-    mesh: &Mesh,
-    solid: &[u8],
-    sampler: &Sampler<'_>,
-) -> (Vec<(f64, f64, f64)>, Vec<(f64, f64, f64)>, f64) {
+type CpLumResult = (Vec<(f64, f64, f64)>, Vec<(f64, f64, f64)>, f64);
+
+fn surface_cp_lum(mesh: &Mesh, solid: &[u8], sampler: &Sampler<'_>) -> CpLumResult {
     let verts = &mesh.verts;
     let tris = &mesh.tris;
     let nt = tris.len();
     let probe = 1.5 * H;
 
-    let solid_at = |x: f64, y: f64, z: f64| -> bool {
-        voxel(x, y, z).is_some_and(|idx| solid[idx] == 1)
-    };
+    let solid_at =
+        |x: f64, y: f64, z: f64| -> bool { voxel(x, y, z).is_some_and(|idx| solid[idx] == 1) };
 
     let mut raw: Vec<(f64, f64, f64)> = Vec::with_capacity(nt);
     let mut unit: Vec<(f64, f64, f64)> = Vec::with_capacity(nt);

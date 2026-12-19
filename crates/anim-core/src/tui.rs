@@ -12,7 +12,9 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph, Tabs, Wrap},
+    widgets::{
+        Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph, Tabs, Wrap,
+    },
     Frame,
 };
 use std::{
@@ -75,8 +77,14 @@ pub fn format_list(title: &str, entries: &[AnimationMeta]) -> String {
         "-".repeat(78),
     ];
     for entry in entries {
-        lines.push(format!("{:<10} {:<36} {}", entry.slug, entry.title, entry.modality));
-        lines.push(format!("           Palettes: {}", entry.palettes.join(", ")));
+        lines.push(format!(
+            "{:<10} {:<36} {}",
+            entry.slug, entry.title, entry.modality
+        ));
+        lines.push(format!(
+            "           Palettes: {}",
+            entry.palettes.join(", ")
+        ));
         if !entry.description.is_empty() {
             lines.push(format!("           {}", entry.description));
         }
@@ -340,10 +348,7 @@ impl<'a> StudioState<'a> {
 
         let body = Layout::default()
             .direction(Direction::Horizontal)
-            .constraints([
-                Constraint::Percentage(36),
-                Constraint::Percentage(64),
-            ])
+            .constraints([Constraint::Percentage(36), Constraint::Percentage(64)])
             .split(outer[1]);
 
         self.draw_sidebar(frame, body[0]);
@@ -362,7 +367,9 @@ impl<'a> StudioState<'a> {
             .border_style(Style::default().fg(Color::Cyan))
             .title(Span::styled(
                 format!(" ✦ {} ", self.title),
-                Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(Color::LightCyan)
+                    .add_modifier(Modifier::BOLD),
             ));
         let inner = block.inner(area);
         frame.render_widget(block, area);
@@ -382,12 +389,20 @@ impl<'a> StudioState<'a> {
             tab_titles.push(Line::from(format!("All ({})", self.entries.len())));
             for &bundle in &self.bundle_tabs {
                 let count = self.entries.iter().filter(|e| e.bundle == bundle).count();
-                tab_titles.push(Line::from(format!("{} ({})", capitalize_label(bundle), count)));
+                tab_titles.push(Line::from(format!(
+                    "{} ({})",
+                    capitalize_label(bundle),
+                    count
+                )));
             }
             let tabs = Tabs::new(tab_titles)
                 .select(self.active_tab)
                 .style(Style::default().fg(Color::DarkGray))
-                .highlight_style(Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
+                .highlight_style(
+                    Style::default()
+                        .fg(Color::Yellow)
+                        .add_modifier(Modifier::BOLD),
+                )
                 .divider("│");
             frame.render_widget(tabs, chunks[0]);
         } else {
@@ -398,7 +413,12 @@ impl<'a> StudioState<'a> {
 
         let search_line = if self.search_active {
             Line::from(vec![
-                Span::styled(" / ", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    " / ",
+                    Style::default()
+                        .fg(Color::Yellow)
+                        .add_modifier(Modifier::BOLD),
+                ),
                 Span::styled(&self.search_query, Style::default().fg(Color::White)),
                 Span::styled("▌", Style::default().fg(Color::LightCyan)),
             ])
@@ -409,7 +429,10 @@ impl<'a> StudioState<'a> {
                 Span::styled(" (Esc clear)", Style::default().fg(Color::DarkGray)),
             ])
         } else {
-            Line::from(Span::styled(" [/] Search animations…", Style::default().fg(Color::DarkGray)))
+            Line::from(Span::styled(
+                " [/] Search animations…",
+                Style::default().fg(Color::DarkGray),
+            ))
         };
         frame.render_widget(Paragraph::new(search_line), chunks[1]);
 
@@ -422,7 +445,11 @@ impl<'a> StudioState<'a> {
         let status = Paragraph::new(status_txt)
             .style(
                 Style::default()
-                    .fg(if self.paused { Color::Yellow } else { Color::LightGreen })
+                    .fg(if self.paused {
+                        Color::Yellow
+                    } else {
+                        Color::LightGreen
+                    })
                     .add_modifier(Modifier::BOLD),
             )
             .alignment(ratatui::layout::Alignment::Right);
@@ -433,9 +460,9 @@ impl<'a> StudioState<'a> {
         let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
-                Constraint::Min(7),     // Animation list
-                Constraint::Length(5),  // Palette swatches
-                Constraint::Length(8),  // Inspector / Playback metadata
+                Constraint::Min(7),    // Animation list
+                Constraint::Length(5), // Palette swatches
+                Constraint::Length(8), // Inspector / Playback metadata
             ])
             .split(area);
 
@@ -448,18 +475,31 @@ impl<'a> StudioState<'a> {
                 let entry = &self.entries[entry_idx];
                 let pal = entry.palettes[self.palette_indices[entry_idx]];
                 let is_sel = row_i == self.cursor;
-                let num_tag = if row_i < 9 { format!("[{}] ", row_i + 1) } else { "    ".into() };
+                let num_tag = if row_i < 9 {
+                    format!("[{}] ", row_i + 1)
+                } else {
+                    "    ".into()
+                };
                 let line = Line::from(vec![
                     Span::styled(
                         if is_sel { "▶ " } else { "  " },
-                        Style::default().fg(Color::LightYellow).add_modifier(Modifier::BOLD),
+                        Style::default()
+                            .fg(Color::LightYellow)
+                            .add_modifier(Modifier::BOLD),
                     ),
-                    Span::styled(num_tag, Style::default().fg(if is_sel { Color::Cyan } else { Color::DarkGray })),
+                    Span::styled(
+                        num_tag,
+                        Style::default().fg(if is_sel { Color::Cyan } else { Color::DarkGray }),
+                    ),
                     Span::styled(
                         entry.title,
                         Style::default()
                             .fg(if is_sel { Color::White } else { Color::Gray })
-                            .add_modifier(if is_sel { Modifier::BOLD } else { Modifier::empty() }),
+                            .add_modifier(if is_sel {
+                                Modifier::BOLD
+                            } else {
+                                Modifier::empty()
+                            }),
                     ),
                     Span::styled(format!(" ({})", pal), Style::default().fg(Color::DarkGray)),
                 ]);
@@ -473,7 +513,9 @@ impl<'a> StudioState<'a> {
             .border_style(Style::default().fg(Color::Blue))
             .title(Span::styled(
                 format!(" Animations ({}) ", self.filtered.len()),
-                Style::default().fg(Color::LightBlue).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(Color::LightBlue)
+                    .add_modifier(Modifier::BOLD),
             ));
         let list = List::new(items)
             .block(list_block)
@@ -492,7 +534,9 @@ impl<'a> StudioState<'a> {
             .border_style(Style::default().fg(Color::Magenta))
             .title(Span::styled(
                 " Palette (←/→ or p) ",
-                Style::default().fg(Color::LightMagenta).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(Color::LightMagenta)
+                    .add_modifier(Modifier::BOLD),
             ));
         let pal_inner = pal_block.inner(chunks[1]);
         frame.render_widget(pal_block, chunks[1]);
@@ -503,7 +547,11 @@ impl<'a> StudioState<'a> {
             let cm = self.preview_surface.color_mode;
             let mut lines = Vec::new();
             for (pi, &pname) in entry.palettes.iter().enumerate() {
-                let sw = entry.palette_swatches.get(pi).copied().unwrap_or([(200, 200, 200); 3]);
+                let sw = entry
+                    .palette_swatches
+                    .get(pi)
+                    .copied()
+                    .unwrap_or([(200, 200, 200); 3]);
                 let is_p = pi == active_pal;
                 let mut spans = vec![
                     Span::styled(
@@ -514,7 +562,11 @@ impl<'a> StudioState<'a> {
                         format!("{:<12}", pname),
                         Style::default()
                             .fg(if is_p { Color::White } else { Color::Gray })
-                            .add_modifier(if is_p { Modifier::BOLD } else { Modifier::empty() }),
+                            .add_modifier(if is_p {
+                                Modifier::BOLD
+                            } else {
+                                Modifier::empty()
+                            }),
                     ),
                 ];
                 for rgb in sw {
@@ -536,7 +588,9 @@ impl<'a> StudioState<'a> {
             .border_style(Style::default().fg(Color::Cyan))
             .title(Span::styled(
                 " Telemetry & Details ",
-                Style::default().fg(Color::LightCyan).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(Color::LightCyan)
+                    .add_modifier(Modifier::BOLD),
             ));
         let info_inner = info_block.inner(chunks[2]);
         frame.render_widget(info_block, chunks[2]);
@@ -552,21 +606,34 @@ impl<'a> StudioState<'a> {
                     Span::styled("Speed: ", Style::default().fg(Color::DarkGray)),
                     Span::styled(
                         format!("{:.2}×", self.speed),
-                        Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+                        Style::default()
+                            .fg(Color::Yellow)
+                            .add_modifier(Modifier::BOLD),
                     ),
                     Span::styled("  State: ", Style::default().fg(Color::DarkGray)),
                     Span::styled(
                         if self.paused { "PAUSED" } else { "PLAYING" },
-                        Style::default().fg(if self.paused { Color::Red } else { Color::LightGreen }),
+                        Style::default().fg(if self.paused {
+                            Color::Red
+                        } else {
+                            Color::LightGreen
+                        }),
                     ),
                 ]),
-                Line::from(Span::styled(entry.description, Style::default().fg(Color::Gray))),
-                Line::from(Span::styled(entry.controls_hint, Style::default().fg(Color::Cyan))),
+                Line::from(Span::styled(
+                    entry.description,
+                    Style::default().fg(Color::Gray),
+                )),
+                Line::from(Span::styled(
+                    entry.controls_hint,
+                    Style::default().fg(Color::Cyan),
+                )),
             ];
             frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), info_inner);
         } else {
             frame.render_widget(
-                Paragraph::new("No animations match filter.").style(Style::default().fg(Color::Red)),
+                Paragraph::new("No animations match filter.")
+                    .style(Style::default().fg(Color::Red)),
                 info_inner,
             );
         }
@@ -587,7 +654,9 @@ impl<'a> StudioState<'a> {
             .border_style(Style::default().fg(Color::LightCyan))
             .title(Span::styled(
                 title,
-                Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(Color::White)
+                    .add_modifier(Modifier::BOLD),
             ));
         let inner = block.inner(area);
         frame.render_widget(block, area);
@@ -613,7 +682,11 @@ impl<'a> StudioState<'a> {
     }
 
     fn draw_footer(&self, frame: &mut Frame, area: Rect) {
-        let tab_hint = if self.has_multi_bundle() { "Tab Bundle │ " } else { "" };
+        let tab_hint = if self.has_multi_bundle() {
+            "Tab Bundle │ "
+        } else {
+            ""
+        };
         let txt = format!(
             " ↑↓/jk Select │ ←→/p Palette │ {}Enter/f Fullscreen │ Space Pause │ -/+ Speed │ / Search │ s Shuffle │ r Random │ ? Help │ q Quit",
             tab_hint
@@ -625,8 +698,8 @@ impl<'a> StudioState<'a> {
     }
 
     fn draw_help_modal(&self, frame: &mut Frame, area: Rect) {
-        let w = area.width.min(68).max(30);
-        let h = area.height.min(18).max(10);
+        let w = area.width.clamp(30, 68);
+        let h = area.height.clamp(10, 18);
         let rect = Rect::new(
             area.x + (area.width.saturating_sub(w)) / 2,
             area.y + (area.height.saturating_sub(h)) / 2,
@@ -640,7 +713,9 @@ impl<'a> StudioState<'a> {
             .border_style(Style::default().fg(Color::Yellow))
             .title(Span::styled(
                 " Ratatui Animation Studio — Shortcuts ",
-                Style::default().fg(Color::LightYellow).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(Color::LightYellow)
+                    .add_modifier(Modifier::BOLD),
             ));
         let inner = block.inner(rect);
         frame.render_widget(block, rect);
@@ -659,7 +734,9 @@ impl<'a> StudioState<'a> {
             Line::from(""),
             Line::from(Span::styled(
                 "  3D Wind Tunnel (airflow) fullscreen keys:",
-                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
             )),
             Line::from("  ←/→/↑/↓ Orbit · [/] Yaw · +/- Zoom · m Model · r Mode"),
         ];
@@ -732,7 +809,9 @@ fn run_tui_studio(
                     if key.kind == KeyEventKind::Release {
                         continue;
                     }
-                    if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+                    if key.code == KeyCode::Char('c')
+                        && key.modifiers.contains(KeyModifiers::CONTROL)
+                    {
                         return Ok(());
                     }
 
@@ -761,7 +840,10 @@ fn run_tui_studio(
                     }
 
                     if state.show_help {
-                        if matches!(key.code, KeyCode::Char('?') | KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q')) {
+                        if matches!(
+                            key.code,
+                            KeyCode::Char('?') | KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q')
+                        ) {
                             state.show_help = false;
                         }
                         continue;
@@ -784,9 +866,16 @@ fn run_tui_studio(
                         }
 
                         match key.code {
-                            KeyCode::Char('i') | KeyCode::Char('I') => state.show_hud = !state.show_hud,
+                            KeyCode::Char('i') | KeyCode::Char('I') => {
+                                state.show_hud = !state.show_hud
+                            }
                             KeyCode::Char(' ') => state.paused = !state.paused,
-                            KeyCode::Char('f') | KeyCode::Char('F') | KeyCode::Backspace | KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('Q') => {
+                            KeyCode::Char('f')
+                            | KeyCode::Char('F')
+                            | KeyCode::Backspace
+                            | KeyCode::Esc
+                            | KeyCode::Char('q')
+                            | KeyCode::Char('Q') => {
                                 leave_fullscreen(&mut state, session)?;
                             }
                             KeyCode::Char('n') | KeyCode::Char('N') => state.move_selection(1),
@@ -801,10 +890,16 @@ fn run_tui_studio(
                         KeyCode::Char('?') => state.show_help = true,
                         KeyCode::Char('/') => state.search_active = true,
                         KeyCode::Tab => state.cycle_tab(),
-                        KeyCode::Up | KeyCode::Char('k') | KeyCode::Char('K') => state.move_selection(-1),
-                        KeyCode::Down | KeyCode::Char('j') | KeyCode::Char('J') => state.move_selection(1),
+                        KeyCode::Up | KeyCode::Char('k') | KeyCode::Char('K') => {
+                            state.move_selection(-1)
+                        }
+                        KeyCode::Down | KeyCode::Char('j') | KeyCode::Char('J') => {
+                            state.move_selection(1)
+                        }
                         KeyCode::Left => state.cycle_palette(-1),
-                        KeyCode::Right | KeyCode::Char('p') | KeyCode::Char('P') => state.cycle_palette(1),
+                        KeyCode::Right | KeyCode::Char('p') | KeyCode::Char('P') => {
+                            state.cycle_palette(1)
+                        }
                         KeyCode::Char(' ') => state.paused = !state.paused,
                         KeyCode::Char('-') | KeyCode::Char('_') => {
                             state.speed = (state.speed - 0.25).clamp(0.25, 2.5);
@@ -819,13 +914,12 @@ fn run_tui_studio(
                             }
                         }
                         KeyCode::Char('s') | KeyCode::Char('S') => {
-                            let subset: Vec<AnimationMeta> = state
-                                .filtered
-                                .iter()
-                                .map(|&i| state.entries[i])
-                                .collect();
+                            let subset: Vec<AnimationMeta> =
+                                state.filtered.iter().map(|&i| state.entries[i]).collect();
                             let _ = session.clear_screen();
-                            run_shuffle_session(session, &subset, fps, 15.0, None, None, &opts, false)?;
+                            run_shuffle_session(
+                                session, &subset, fps, 15.0, None, None, &opts, false,
+                            )?;
                             let _ = session.clear_screen();
                             state.rebuild_active_anim();
                         }
@@ -836,7 +930,13 @@ fn run_tui_studio(
                                 let meta = &state.entries[pick];
                                 if let Ok(mut anim) = (meta.build)(meta.default_palette(), &opts) {
                                     let _ = session.clear_screen();
-                                    run_fullscreen_animation(session, anim.as_mut(), fps, None, false)?;
+                                    run_fullscreen_animation(
+                                        session,
+                                        anim.as_mut(),
+                                        fps,
+                                        None,
+                                        false,
+                                    )?;
                                     let cleanup = take_active_kitty_cleanup();
                                     if !cleanup.is_empty() {
                                         let mut out = io::stdout().lock();
@@ -905,7 +1005,11 @@ pub fn run_cli(title: &str, entries: &[AnimationMeta]) -> i32 {
         if !args.shuffle && !args.random {
             let Some(meta) = entries.iter().find(|e| e.slug == slug) else {
                 let slugs: Vec<&str> = entries.iter().map(|e| e.slug).collect();
-                eprintln!("Unknown animation {:?}. Choose from: {}", slug, slugs.join(", "));
+                eprintln!(
+                    "Unknown animation {:?}. Choose from: {}",
+                    slug,
+                    slugs.join(", ")
+                );
                 return 2;
             };
             let pal = match args.palette.as_deref() {
@@ -941,7 +1045,8 @@ pub fn run_cli(title: &str, entries: &[AnimationMeta]) -> i32 {
                     return 1;
                 }
             };
-            let _ = run_fullscreen_animation(&mut session, anim.as_mut(), fps, args.duration, false);
+            let _ =
+                run_fullscreen_animation(&mut session, anim.as_mut(), fps, args.duration, false);
             return 0;
         }
     }
@@ -978,7 +1083,10 @@ pub fn run_cli(title: &str, entries: &[AnimationMeta]) -> i32 {
         }
         let mut rng = Rng64::from_entropy();
         let meta = pool[rng.gen_index(pool.len())];
-        let pal = args.palette.as_deref().unwrap_or_else(|| meta.default_palette());
+        let pal = args
+            .palette
+            .as_deref()
+            .unwrap_or_else(|| meta.default_palette());
         let mut anim = match (meta.build)(pal, &opts) {
             Ok(a) => a,
             Err(e) => {
@@ -1005,7 +1113,11 @@ pub fn run_cli(title: &str, entries: &[AnimationMeta]) -> i32 {
                 return 1;
             }
         };
-        let initial_slug = if has_airflow_opts { Some("airflow") } else { None };
+        let initial_slug = if has_airflow_opts {
+            Some("airflow")
+        } else {
+            None
+        };
         let _ = run_tui_studio(&mut session, title, entries, fps, opts, initial_slug);
         return 0;
     }

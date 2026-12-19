@@ -1,8 +1,8 @@
 use std::f64::consts::{PI, TAU};
 
 use anim_core::{
-    build_oklab_lut, hash2d, AirflowOpts, AnimError, Animation, AnimationMeta, Rgb,
-    Surface, BAYER4, SHADE_BLOCKS, SPARKLE_GLYPHS,
+    build_oklab_lut, hash2d, AirflowOpts, AnimError, Animation, AnimationMeta, Rgb, Surface,
+    BAYER4, SHADE_BLOCKS, SPARKLE_GLYPHS,
 };
 
 pub const META: AnimationMeta = AnimationMeta {
@@ -45,23 +45,63 @@ struct PaletteSpec {
 fn palette_spec(palette: &str) -> PaletteSpec {
     match palette {
         "brass" => PaletteSpec {
-            metal: [(72, 46, 16), (166, 114, 34), (232, 184, 78), (255, 240, 188)],
+            metal: [
+                (72, 46, 16),
+                (166, 114, 34),
+                (232, 184, 78),
+                (255, 240, 188),
+            ],
             accent: [(98, 48, 20), (192, 98, 42), (244, 162, 88), (255, 236, 202)],
-            spark: [(182, 112, 36), (255, 178, 56), (255, 226, 126), (255, 252, 236)],
+            spark: [
+                (182, 112, 36),
+                (255, 178, 56),
+                (255, 226, 126),
+                (255, 252, 236),
+            ],
             ui_dim: (164, 126, 62),
             ui_hi: (246, 206, 116),
         },
         "titanium" => PaletteSpec {
-            metal: [(52, 62, 76), (114, 132, 152), (186, 206, 226), (244, 250, 255)],
-            accent: [(42, 86, 118), (76, 164, 198), (146, 224, 244), (238, 252, 255)],
-            spark: [(86, 164, 224), (128, 222, 255), (206, 246, 255), (255, 255, 255)],
+            metal: [
+                (52, 62, 76),
+                (114, 132, 152),
+                (186, 206, 226),
+                (244, 250, 255),
+            ],
+            accent: [
+                (42, 86, 118),
+                (76, 164, 198),
+                (146, 224, 244),
+                (238, 252, 255),
+            ],
+            spark: [
+                (86, 164, 224),
+                (128, 222, 255),
+                (206, 246, 255),
+                (255, 255, 255),
+            ],
             ui_dim: (124, 142, 160),
             ui_hi: (208, 226, 244),
         },
         _ => PaletteSpec {
-            metal: [(22, 62, 118), (44, 134, 210), (116, 214, 250), (232, 248, 255)],
-            accent: [(32, 92, 154), (72, 182, 236), (176, 238, 255), (255, 255, 255)],
-            spark: [(92, 146, 216), (242, 178, 64), (255, 224, 128), (255, 252, 236)],
+            metal: [
+                (22, 62, 118),
+                (44, 134, 210),
+                (116, 214, 250),
+                (232, 248, 255),
+            ],
+            accent: [
+                (32, 92, 154),
+                (72, 182, 236),
+                (176, 238, 255),
+                (255, 255, 255),
+            ],
+            spark: [
+                (92, 146, 216),
+                (242, 178, 64),
+                (255, 224, 128),
+                (255, 252, 236),
+            ],
             ui_dim: (88, 152, 204),
             ui_hi: (176, 232, 255),
         },
@@ -170,7 +210,10 @@ fn build_layout(cols: usize, rows: usize) -> LayoutCache {
 
     let m_ref = 0.68;
     let mut raw_centers: Vec<(f64, f64)> = vec![(0.0, 0.0)];
-    let raw_rp: Vec<f64> = GEAR_SPECS.iter().map(|&(z, _)| 0.5 * m_ref * z as f64).collect();
+    let raw_rp: Vec<f64> = GEAR_SPECS
+        .iter()
+        .map(|&(z, _)| 0.5 * m_ref * z as f64)
+        .collect();
     for (i, &alpha) in MESH_ANGLES.iter().enumerate() {
         let (px, py) = raw_centers[i];
         let dist = raw_rp[i] + raw_rp[i + 1];
@@ -231,7 +274,9 @@ fn build_layout(cols: usize, rows: usize) -> LayoutCache {
         }
 
         let x0 = ((ux - r_tip - 0.8) * 2.0).floor().max(0.0) as i32;
-        let x1 = ((ux + r_tip + 0.8) * 2.0).ceil().min((cols as i32 - 1) as f64) as i32;
+        let x1 = ((ux + r_tip + 0.8) * 2.0)
+            .ceil()
+            .min((cols as i32 - 1) as f64) as i32;
         let y0 = (uy - r_tip - 0.8).floor().max(0.0) as i32;
         let y1 = (uy + r_tip + 0.8).ceil().min((rows as i32 - 1) as f64) as i32;
 
@@ -607,7 +652,8 @@ impl Animation for GearTrainAnim {
                 let sx = (mp.mx * 2.0).round() as i32;
                 let sy = mp.my.round() as i32;
                 let sp_idx = (3 + (pulse * 2.9) as usize).min(5);
-                let c_sp = self.spark_lut[(((0.55 + 0.45 * pulse) * lut_max as f64) as usize).min(lut_max)];
+                let c_sp = self.spark_lut
+                    [(((0.55 + 0.45 * pulse) * lut_max as f64) as usize).min(lut_max)];
                 surf.set_glyph(sx, sy, SPARKLE_GLYPHS[sp_idx], Some(c_sp), 1);
             }
 
@@ -658,7 +704,7 @@ impl Animation for GearTrainAnim {
                         && ty_i >= 0
                         && ty_i < rows_i
                         && self.best_sdf[ty_i as usize * cols + tx_i as usize] > 0.15
-                        && surf.get(tx_i, ty_i).map_or(false, |c| c.glyph == ' ')
+                        && surf.get(tx_i, ty_i).is_some_and(|c| c.glyph == ' ')
                     {
                         surf.set_glyph(tx_i, ty_i, '░', Some(self.spark_lut[18]), 2);
                     }
@@ -673,19 +719,20 @@ impl Animation for GearTrainAnim {
             let sgn = if fg_gear.omega >= 0.0 { 1.0 } else { -1.0 };
             for w_k in 0..3 {
                 let w_ang = theta + w_k as f64 * (TAU / 3.0);
-                for (step_i, &(r_off, ch, col_i)) in
-                    [(0.55, '·', 24usize), (0.62, '░', 14usize)].iter().enumerate()
+                for (step_i, &(r_off, ch, col_i)) in [(0.55, '·', 24usize), (0.62, '░', 14usize)]
+                    .iter()
+                    .enumerate()
                 {
                     let ang_s = w_ang - sgn * (0.14 + step_i as f64 * 0.13);
-                    let wx = ((fg_gear.ux + (fg_gear.r_tip + r_off) * ang_s.cos()) * 2.0).round()
-                        as i32;
+                    let wx =
+                        ((fg_gear.ux + (fg_gear.r_tip + r_off) * ang_s.cos()) * 2.0).round() as i32;
                     let wy = (fg_gear.uy + (fg_gear.r_tip + r_off) * ang_s.sin()).round() as i32;
                     if wx >= 0
                         && wx < cols_i
                         && wy >= 0
                         && wy < rows_i
                         && self.best_sdf[wy as usize * cols + wx as usize] > 0.20
-                        && surf.get(wx, wy).map_or(false, |c| c.glyph == ' ')
+                        && surf.get(wx, wy).is_some_and(|c| c.glyph == ' ')
                     {
                         surf.set_glyph(wx, wy, ch, Some(self.metal_lut[col_i]), 2);
                     }
@@ -696,13 +743,24 @@ impl Animation for GearTrainAnim {
         // 4. Minimal floating engineering telemetry readout in quiet negative space
         let (hx, hy) = cache.header_pos;
         if cols >= 54 {
-            surf.draw_text(hx, hy, "SPUR TRAIN // Z12·18·10·16", Some(self.ui_dim), None, 2);
+            surf.draw_text(
+                hx,
+                hy,
+                "SPUR TRAIN // Z12·18·10·16",
+                Some(self.ui_dim),
+                None,
+                2,
+            );
         }
 
         let in_rpm = OMEGA_INPUT.abs() * 60.0 / TAU;
         let out_rpm = in_rpm * (GEAR_SPECS[0].0 as f64 / GEAR_SPECS[3].0 as f64);
         let phase_byte = (((thetas[0]).rem_euclid(TAU) / TAU) * 255.0) as usize & 0xFF;
-        let phase_hex = format!("{}{}", HEX_CHARS[phase_byte >> 4], HEX_CHARS[phase_byte & 0x0F]);
+        let phase_hex = format!(
+            "{}{}",
+            HEX_CHARS[phase_byte >> 4],
+            HEX_CHARS[phase_byte & 0x0F]
+        );
 
         let segments: Vec<(String, Rgb, u8)> = if cols >= 72 {
             vec![

@@ -9,8 +9,7 @@ use std::collections::HashMap;
 use std::f64::consts::TAU;
 
 use anim_core::{
-    braille_char, hash2d, lerp_rgb, scale_rgb, AnimCell, Rgb,
-    Surface, BRAILLE_BIT, EMPTY_CELL,
+    braille_char, hash2d, lerp_rgb, scale_rgb, AnimCell, Rgb, Surface, BRAILLE_BIT, EMPTY_CELL,
 };
 
 use super::camera::{Camera, Pt};
@@ -423,10 +422,10 @@ impl View {
         if self.braille {
             let total = w * self.h;
             let mut pk = vec![0usize; total];
-            for p in 0..total {
+            for (p, slot) in pk.iter_mut().enumerate() {
                 let y = p / w;
                 let x = p % w;
-                pk[p] = (((y >> 2) * cols + (x >> 1)) << 8) | BRAILLE_BIT[y & 3][x & 1] as usize;
+                *slot = (((y >> 2) * cols + (x >> 1)) << 8) | BRAILLE_BIT[y & 3][x & 1] as usize;
             }
             self.pk = pk;
             self.ov_bits = vec![0u8; cols * self.area_rows];
@@ -449,11 +448,7 @@ impl View {
         let ang = TAU / ARROW_BINS as f64;
 
         for (li, line) in flow.streamlines.iter().enumerate() {
-            if (li % 3 != 0)
-                && !line
-                    .iter()
-                    .any(|p| (p.3 - 1.0).abs() > 0.13 || p.4 > 0.16)
-            {
+            if (li % 3 != 0) && !line.iter().any(|p| (p.3 - 1.0).abs() > 0.13 || p.4 > 0.16) {
                 continue;
             }
             let pts: Vec<Option<Pt>> = line
@@ -614,21 +609,17 @@ impl View {
                             bg: None,
                             attrs: 0,
                         });
-                    } else if body_n > 0 {
+                    } else if let Some(n) = (body_n > 0).then_some(body_n) {
                         base.push(AnimCell {
                             glyph: braille_char(body_bits),
-                            fg: Some((
-                                (br / body_n) as u8,
-                                (bg / body_n) as u8,
-                                (bb / body_n) as u8,
-                            )),
+                            fg: Some(((br / n) as u8, (bg / n) as u8, (bb / n) as u8)),
                             bg: None,
                             attrs: 0,
                         });
-                    } else if ln > 0 {
+                    } else if let Some(n) = (ln > 0).then_some(ln) {
                         base.push(AnimCell {
                             glyph: braille_char(line_bits),
-                            fg: Some(((lr / ln) as u8, (lg / ln) as u8, (lb / ln) as u8)),
+                            fg: Some(((lr / n) as u8, (lg / n) as u8, (lb / n) as u8)),
                             bg: None,
                             attrs: 2,
                         });
@@ -675,10 +666,16 @@ impl View {
                     let mut y0 = line.ys[s];
                     let wobble = line.wks[s];
                     if wobble > 0.05 {
-                        x0 += (wobble * 2.2 * self.amp * (t * 5.3 + s as f64 * 0.45 + li as f64).sin())
-                            .round() as i32;
-                        y0 += (wobble * 1.6 * self.amp * (t * 4.1 + s as f64 * 0.38 + li as f64 * 1.7).cos())
-                            .round() as i32;
+                        x0 += (wobble
+                            * 2.2
+                            * self.amp
+                            * (t * 5.3 + s as f64 * 0.45 + li as f64).sin())
+                        .round() as i32;
+                        y0 += (wobble
+                            * 1.6
+                            * self.amp
+                            * (t * 4.1 + s as f64 * 0.38 + li as f64 * 1.7).cos())
+                        .round() as i32;
                     }
                     let z = line.zs[s];
                     let color = self.tbl[line.ramps[s]][PACKET - 1];

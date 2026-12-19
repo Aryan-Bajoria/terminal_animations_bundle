@@ -1,7 +1,8 @@
 use std::f64::consts::{PI, TAU};
 
 use anim_core::{
-    build_oklab_lut, ease_in_out_cubic, ease_out_cubic, hash2d, lerp_rgb, AirflowOpts, AnimError, Animation, AnimationMeta, BoxStyle, Rgb, Surface,
+    build_oklab_lut, ease_in_out_cubic, ease_out_cubic, hash2d, lerp_rgb, AirflowOpts, AnimError,
+    Animation, AnimationMeta, BoxStyle, Rgb, Surface,
 };
 
 pub const META: AnimationMeta = AnimationMeta {
@@ -76,9 +77,19 @@ fn theme_spec(palette: &str) -> ThemeSpec {
             door_stops: &[(48, 86, 144), (78, 128, 198), (138, 188, 244)],
             num_fg: (232, 244, 255),
             num_hi: (255, 246, 200),
-            glow_stops: &[(94, 54, 18), (212, 136, 46), (255, 206, 102), (255, 248, 214)],
+            glow_stops: &[
+                (94, 54, 18),
+                (212, 136, 46),
+                (255, 206, 102),
+                (255, 248, 214),
+            ],
             pine_stops: &[(38, 96, 104), (72, 158, 168), (144, 222, 232)],
-            snow_stops: &[(56, 122, 158), (120, 208, 240), (204, 246, 255), (248, 252, 255)],
+            snow_stops: &[
+                (56, 122, 158),
+                (120, 208, 240),
+                (204, 246, 255),
+                (248, 252, 255),
+            ],
             drift_fg: (174, 220, 246),
             fairy_colors: [
                 (255, 242, 176),
@@ -98,9 +109,19 @@ fn theme_spec(palette: &str) -> ThemeSpec {
             door_stops: &[(36, 96, 56), (58, 144, 84), (102, 202, 128)],
             num_fg: (250, 228, 156),
             num_hi: (255, 248, 208),
-            glow_stops: &[(104, 42, 16), (218, 122, 36), (255, 198, 82), (255, 246, 200)],
+            glow_stops: &[
+                (104, 42, 16),
+                (218, 122, 36),
+                (255, 198, 82),
+                (255, 246, 200),
+            ],
             pine_stops: &[(26, 86, 46), (48, 156, 78), (112, 222, 128)],
-            snow_stops: &[(66, 120, 106), (134, 204, 184), (210, 246, 234), (248, 255, 250)],
+            snow_stops: &[
+                (66, 120, 106),
+                (134, 204, 184),
+                (210, 246, 234),
+                (248, 255, 250),
+            ],
             drift_fg: (164, 212, 196),
             fairy_colors: [
                 (255, 226, 104),
@@ -120,9 +141,19 @@ fn theme_spec(palette: &str) -> ThemeSpec {
             door_stops: &[(116, 32, 38), (174, 48, 54), (236, 98, 88)],
             num_fg: (252, 228, 160),
             num_hi: (255, 248, 212),
-            glow_stops: &[(98, 40, 14), (212, 114, 32), (255, 192, 78), (255, 244, 194)],
+            glow_stops: &[
+                (98, 40, 14),
+                (212, 114, 32),
+                (255, 192, 78),
+                (255, 244, 194),
+            ],
             pine_stops: &[(28, 84, 48), (52, 150, 82), (108, 212, 128)],
-            snow_stops: &[(76, 104, 148), (150, 188, 232), (222, 240, 255), (250, 252, 255)],
+            snow_stops: &[
+                (76, 104, 148),
+                (150, 188, 232),
+                (222, 240, 255),
+                (250, 252, 255),
+            ],
             drift_fg: (170, 198, 230),
             fairy_colors: [
                 (255, 232, 110),
@@ -139,123 +170,411 @@ fn theme_spec(palette: &str) -> ThemeSpec {
 const XL_ICON_DEFS: [([&str; 5], [&str; 5]); 24] = [
     // 01: Radiant Bethlehem Star
     (
-        ["   ·  │  ·   ", "  ✧ \\ ✦ / ✧  ", " ── ✦ ★ ✦ ── ", "  ✧ / ✦ \\ ✧  ", "   ·  │  ·   "],
-        ["...C..G..C...", "..Y.G.Y.G.Y..", ".GG.Y.Y.Y.GG.", "..Y.G.Y.G.Y..", "...C..G..C..."],
+        [
+            "   ·  │  ·   ",
+            "  ✧ \\ ✦ / ✧  ",
+            " ── ✦ ★ ✦ ── ",
+            "  ✧ / ✦ \\ ✧  ",
+            "   ·  │  ·   ",
+        ],
+        [
+            "...C..G..C...",
+            "..Y.G.Y.G.Y..",
+            ".GG.Y.Y.Y.GG.",
+            "..Y.G.Y.G.Y..",
+            "...C..G..C...",
+        ],
     ),
     // 02: Decorated Evergreen Tree with Presents
     (
-        ["      ★      ", "    /o▲*\\    ", "   /•▓~▓o\\   ", "  /o▓*▓•▓*\\  ", "  ◫  ░║░  ◫  "],
-        ["......Y......", "....EREYR....", "...ECEGECE...", "..EREYRECRE..", "..R..GBG..G.."],
+        [
+            "      ★      ",
+            "    /o▲*\\    ",
+            "   /•▓~▓o\\   ",
+            "  /o▓*▓•▓*\\  ",
+            "  ◫  ░║░  ◫  ",
+        ],
+        [
+            "......Y......",
+            "....EREYR....",
+            "...ECEGECE...",
+            "..EREYRECRE..",
+            "..R..GBG..G..",
+        ],
     ),
     // 03: Dripping Heirloom Pillar Candle
     (
-        ["    · ✧ ·    ", "    ░▒▓▒░    ", "    │▓▓▓│    ", "   ╭│░▓▓│╮   ", "  ═╧═════╧═  "],
-        ["....O.Y.O....", "....OAAAO....", "....WWWWW....", "...GWWWWWG...", "..GGGGGGGGG.."],
+        [
+            "    · ✧ ·    ",
+            "    ░▒▓▒░    ",
+            "    │▓▓▓│    ",
+            "   ╭│░▓▓│╮   ",
+            "  ═╧═════╧═  ",
+        ],
+        [
+            "....O.Y.O....",
+            "....OAAAO....",
+            "....WWWWW....",
+            "...GWWWWWG...",
+            "..GGGGGGGGG..",
+        ],
     ),
     // 04: Twin Jingle Bells with Crimson Ribbon & Chimes
     (
-        ["  ♪ ╭⋈_⋈╮ ♫  ", "   /▒▓▒▓▒\\   ", "  /▓▓▒▓▒▓▓\\  ", "  ╰═══o═══╯  ", "     ·✧·     "],
-        ["..Y.GRYRG.Y..", "...GGGYGGG...", "..GGGYGYGGG..", "..GGGGYGGGG..", ".....CYC....."],
+        [
+            "  ♪ ╭⋈_⋈╮ ♫  ",
+            "   /▒▓▒▓▒\\   ",
+            "  /▓▓▒▓▒▓▓\\  ",
+            "  ╰═══o═══╯  ",
+            "     ·✧·     ",
+        ],
+        [
+            "..Y.GRYRG.Y..",
+            "...GGGYGGG...",
+            "..GGGYGYGGG..",
+            "..GGGGYGGGG..",
+            ".....CYC.....",
+        ],
     ),
     // 05: Crystalline Fractal Snowflake
     (
-        ["  ✧ \\ │ / ✧  ", "   ╲ ╲│╱ ╱   ", " ──══ ❄ ══── ", "   ╱ ╱│╲ ╲   ", "  ✧ / │ \\ ✧  "],
-        ["..Y.C.W.C.Y..", "...C.CWC.C...", ".CCWW.W.WWCC.", "...C.CWC.C...", "..Y.C.W.C.Y.."],
+        [
+            "  ✧ \\ │ / ✧  ",
+            "   ╲ ╲│╱ ╱   ",
+            " ──══ ❄ ══── ",
+            "   ╱ ╱│╲ ╲   ",
+            "  ✧ / │ \\ ✧  ",
+        ],
+        [
+            "..Y.C.W.C.Y..",
+            "...C.CWC.C...",
+            ".CCWW.W.WWCC.",
+            "...C.CWC.C...",
+            "..Y.C.W.C.Y..",
+        ],
     ),
     // 06: Plush Silk-Bowed Gift Box
     (
-        ["   ╭─⋈_⋈─╮   ", "  ┌───┼───┐  ", "  │▒░▒│▒░▒│  ", "  ├───┼───┤  ", "  └───◫───┘  "],
-        ["...GGGYGGG...", "..RRRRGRRRR..", "..RPPPGPPPR..", "..GGGGYGGGG..", "..RRRRGRRRR.."],
+        [
+            "   ╭─⋈_⋈─╮   ",
+            "  ┌───┼───┐  ",
+            "  │▒░▒│▒░▒│  ",
+            "  ├───┼───┤  ",
+            "  └───◫───┘  ",
+        ],
+        [
+            "...GGGYGGG...",
+            "..RRRRGRRRR..",
+            "..RPPPGPPPR..",
+            "..GGGGYGGGG..",
+            "..RRRRGRRRR..",
+        ],
     ),
     // 07: Striped Peppermint Candy Cane with Holly
     (
-        ["    ╭▓▓▓╮    ", "   ╭▒   ▓╮   ", "   ▓♣●  ╵    ", "   ▒         ", "   ▓·        "],
-        ["....RWRWR....", "...RW...RW...", "...WER..R....", "...W.........", "...RC........"],
+        [
+            "    ╭▓▓▓╮    ",
+            "   ╭▒   ▓╮   ",
+            "   ▓♣●  ╵    ",
+            "   ▒         ",
+            "   ▓·        ",
+        ],
+        [
+            "....RWRWR....",
+            "...RW...RW...",
+            "...WER..R....",
+            "...W.........",
+            "...RC........",
+        ],
     ),
     // 08: Sculpted Holly Leaves & Glossy Berries
     (
-        ["   ♣ ╭●╮ ♣   ", "  ♣╱•●◉●•╲♣  ", "   ╲♣╰●╯♣╱   ", "    ~♣~♣~    ", "     ·✧·     "],
-        ["...E.ERE.E...", "..EEPRPRPEE..", "...EEEREEE...", "....EEEEE....", ".....CYC....."],
+        [
+            "   ♣ ╭●╮ ♣   ",
+            "  ♣╱•●◉●•╲♣  ",
+            "   ╲♣╰●╯♣╱   ",
+            "    ~♣~♣~    ",
+            "     ·✧·     ",
+        ],
+        [
+            "...E.ERE.E...",
+            "..EEPRPRPEE..",
+            "...EEEREEE...",
+            "....EEEEE....",
+            ".....CYC.....",
+        ],
     ),
     // 09: Festive Snowman with Top Hat & Scarf
     (
-        ["    ┌───┐    ", "   ═╧═══╧═   ", "    (°·°)    ", "  ╲╭(═▓═)╮╱  ", "   (░▒•▒░)   "],
-        ["....WWWWW....", "...RRRRRRR...", "....WWAWW....", "..BWRRRRWRB..", "...WWWAWWW..."],
+        [
+            "    ┌───┐    ",
+            "   ═╧═══╧═   ",
+            "    (°·°)    ",
+            "  ╲╭(═▓═)╮╱  ",
+            "   (░▒•▒░)   ",
+        ],
+        [
+            "....WWWWW....",
+            "...RRRRRRR...",
+            "....WWAWW....",
+            "..BWRRRRWRB..",
+            "...WWWAWWW...",
+        ],
     ),
     // 10: Crescent Moon & Starlight Cloud
     (
-        ["  ✧  ╭─╮  ✦  ", "    (▒▓   ·  ", "   (▓▓  ✧    ", "    ╰▓▒╮  ·  ", "  ·  ╰──╯ ✧  "],
-        ["..C..YYY..Y..", "....YGG...C..", "...YGG..Y....", "....YGGY..C..", "..C..GGGG.Y.."],
+        [
+            "  ✧  ╭─╮  ✦  ",
+            "    (▒▓   ·  ",
+            "   (▓▓  ✧    ",
+            "    ╰▓▒╮  ·  ",
+            "  ·  ╰──╯ ✧  ",
+        ],
+        [
+            "..C..YYY..Y..",
+            "....YGG...C..",
+            "...YGG..Y....",
+            "....YGGY..C..",
+            "..C..GGGG.Y..",
+        ],
     ),
     // 11: Wrought-Iron Chalet Lantern
     (
-        ["     ╭∩╮     ", "   ╭═╧═╧═╮   ", "   │░▒◈▒░│   ", "   │░▒▓▒░│   ", "   ╰═════╯   "],
-        [".....GGG.....", "...GGGGGGG...", "...GOAYOAG...", "...GOAAOAG...", "...GGGGGGG..."],
+        [
+            "     ╭∩╮     ",
+            "   ╭═╧═╧═╮   ",
+            "   │░▒◈▒░│   ",
+            "   │░▒▓▒░│   ",
+            "   ╰═════╯   ",
+        ],
+        [
+            ".....GGG.....",
+            "...GGGGGGG...",
+            "...GOAYOAG...",
+            "...GOAAOAG...",
+            "...GGGGGGG...",
+        ],
     ),
     // 12: Knitted Fair-Isle Fireplace Stocking
     (
-        ["    ╭▓▓▓╮    ", "    │▒*▒│    ", "    │▓◇▓│    ", "  ╭─┘▒▒▒│    ", "  ╰▓▓▓▓▓╯    "],
-        ["....WWWWW....", "....RRYRR....", "....RRGRR....", "..RRRRRRR....", "..RRRRRRR...."],
+        [
+            "    ╭▓▓▓╮    ",
+            "    │▒*▒│    ",
+            "    │▓◇▓│    ",
+            "  ╭─┘▒▒▒│    ",
+            "  ╰▓▓▓▓▓╯    ",
+        ],
+        [
+            "....WWWWW....",
+            "....RRYRR....",
+            "....RRGRR....",
+            "..RRRRRRR....",
+            "..RRRRRRR....",
+        ],
     ),
     // 13: Candlelit Evergreen Wreath
     (
-        ["   ╭♣✧♣✧♣╮   ", "  ♣│•   •│♣  ", "  ♣│  ·  │♣  ", "  ♣│•   •│♣  ", "   ╰♣╭⋈╮♣╯   "],
-        ["...EEYEYEE...", "..EEP...PEE..", "..EE..Y..EE..", "..EEP...PEE..", "...EERRREE..."],
+        [
+            "   ╭♣✧♣✧♣╮   ",
+            "  ♣│•   •│♣  ",
+            "  ♣│  ·  │♣  ",
+            "  ♣│•   •│♣  ",
+            "   ╰♣╭⋈╮♣╯   ",
+        ],
+        [
+            "...EEYEYEE...",
+            "..EEP...PEE..",
+            "..EE..Y..EE..",
+            "..EEP...PEE..",
+            "...EERRREE...",
+        ],
     ),
     // 14: Blazing Holiday Comet
     (
-        ["  · ✧  ·     ", " ···───══✦   ", "  ··───═══☄✧ ", "    ··──═✧   ", "       · ✦   "],
-        ["..C.Y..C.....", ".CCCGGGGGY...", "..CCGGGGGGYY.", "....CCGGGY...", ".......C.Y..."],
+        [
+            "  · ✧  ·     ",
+            " ···───══✦   ",
+            "  ··───═══☄✧ ",
+            "    ··──═✧   ",
+            "       · ✦   ",
+        ],
+        [
+            "..C.Y..C.....",
+            ".CCCGGGGGY...",
+            "..CCGGGGGGYY.",
+            "....CCGGGY...",
+            ".......C.Y...",
+        ],
     ),
     // 15: Steaming Hot Cocoa Mug with Marshmallows
     (
-        ["   ~  ∿  ~   ", "  ╭░▓░▓░▓╮   ", "  │▓▓❄▓▓▓├─╮ ", "  │▓▓▓▓▓▓├─╯ ", "  ╰══════╯   "],
-        ["...W..W..W...", "..RWBWBWBR...", "..RBBWBBBRRR.", "..RBBBBBBBRR.", "..RRRRRRRR..."],
+        [
+            "   ~  ∿  ~   ",
+            "  ╭░▓░▓░▓╮   ",
+            "  │▓▓❄▓▓▓├─╮ ",
+            "  │▓▓▓▓▓▓├─╯ ",
+            "  ╰══════╯   ",
+        ],
+        [
+            "...W..W..W...",
+            "..RWBWBWBR...",
+            "..RBBWBBBRRR.",
+            "..RBBBBBBBRR.",
+            "..RRRRRRRR...",
+        ],
     ),
     // 16: Suspended Blown-Glass Bauble
     (
-        ["     ╭╨╮     ", "   ╭─═══─╮   ", "  (✧ ◉ ▒ ░)  ", "  (═◆═◇═◆═)  ", "   ╰─░░░─╯   "],
-        [".....GYG.....", "...RRGGGRR...", "..RY.P.R.RR..", "..RGYGYGYGR..", "...RRPPPRR..."],
+        [
+            "     ╭╨╮     ",
+            "   ╭─═══─╮   ",
+            "  (✧ ◉ ▒ ░)  ",
+            "  (═◆═◇═◆═)  ",
+            "   ╰─░░░─╯   ",
+        ],
+        [
+            ".....GYG.....",
+            "...RRGGGRR...",
+            "..RY.P.R.RR..",
+            "..RGYGYGYGR..",
+            "...RRPPPRR...",
+        ],
     ),
     // 17: Cozy Nordic Knitted Mitten
     (
-        ["   ╭─────╮   ", "  ╭┤ ░❄░ │   ", "  ││ ▒▓▒ │   ", "  ╰┤ ░▒░ │   ", "   ╰▓▓▓▓▓╯   "],
-        ["...RRRRRRR...", "..RR.CWC.R...", "..RR.RPR.R...", "..RR.RRR.R...", "...WWWWWWW..."],
+        [
+            "   ╭─────╮   ",
+            "  ╭┤ ░❄░ │   ",
+            "  ││ ▒▓▒ │   ",
+            "  ╰┤ ░▒░ │   ",
+            "   ╰▓▓▓▓▓╯   ",
+        ],
+        [
+            "...RRRRRRR...",
+            "..RR.CWC.R...",
+            "..RR.RPR.R...",
+            "..RR.RRR.R...",
+            "...WWWWWWW...",
+        ],
     ),
     // 18: Santa's Sleigh Loaded with Gifts
     (
-        ["  ✦  ◫ ◫ ╭─╮ ", "  ✧ ╭┴─┴─┘ │ ", "   ╰─▓▓▓▓▓▓╮ ", "    ══╩══╩══ ", "   ·  ✧  ·   "],
-        ["..Y..E.G.RRR.", "..C.RRRRRRRR.", "...RRRRRRRRR.", "....GGGGGGGG.", "...C..Y..C..."],
+        [
+            "  ✦  ◫ ◫ ╭─╮ ",
+            "  ✧ ╭┴─┴─┘ │ ",
+            "   ╰─▓▓▓▓▓▓╮ ",
+            "    ══╩══╩══ ",
+            "   ·  ✧  ·   ",
+        ],
+        [
+            "..Y..E.G.RRR.",
+            "..C.RRRRRRRR.",
+            "...RRRRRRRRR.",
+            "....GGGGGGGG.",
+            "...C..Y..C...",
+        ],
     ),
     // 19: Soaring Peace Dove with Olive Sprig
     (
-        ["  \\  · ✦  /  ", "   ╲ ╭❦╮ ╱   ", "  ──═▓▓▓═──  ", "    ╱ ♣ ╲    ", "   ·  ✧  ·   "],
-        ["..C..C.Y..C..", "...W.WWW.W...", "..WWWWWWWWW..", "....W.E.W....", "...C..Y..C..."],
+        [
+            "  \\  · ✦  /  ",
+            "   ╲ ╭❦╮ ╱   ",
+            "  ──═▓▓▓═──  ",
+            "    ╱ ♣ ╲    ",
+            "   ·  ✧  ·   ",
+        ],
+        [
+            "..C..C.Y..C..",
+            "...W.WWW.W...",
+            "..WWWWWWWWW..",
+            "....W.E.W....",
+            "...C..Y..C...",
+        ],
     ),
     // 20: Snow-Capped Gingerbread Cottage
     (
-        ["     /▲\\  ~  ", "   /░═⌂═░\\   ", "  /▓▓───▓▓\\  ", "  │▒▓███▓▒│  ", "  ╰═══╧═══╯  "],
-        [".....RRR..W..", "...RWRYRWR...", "..RWWWWWWWR..", "..BGGYYYGBB..", "..BBBBBBBBB.."],
+        [
+            "     /▲\\  ~  ",
+            "   /░═⌂═░\\   ",
+            "  /▓▓───▓▓\\  ",
+            "  │▒▓███▓▒│  ",
+            "  ╰═══╧═══╯  ",
+        ],
+        [
+            ".....RRR..W..",
+            "...RWRYRWR...",
+            "..RWWWWWWWR..",
+            "..BGGYYYGBB..",
+            "..BBBBBBBBB..",
+        ],
     ),
     // 21: Eight-Point North Star Burst
     (
-        ["   ·  ✦  ·   ", "  ✧ ╲ │ ╱ ✧  ", " ✦ ── + ── ✦ ", "  ✧ ╱ │ ╲ ✧  ", "   ·  ✦  ·   "],
-        ["...C..Y..C...", "..Y.G.Y.G.Y..", ".Y.GG.Y.GG.Y.", "..Y.G.Y.G.Y..", "...C..Y..C..."],
+        [
+            "   ·  ✦  ·   ",
+            "  ✧ ╲ │ ╱ ✧  ",
+            " ✦ ── + ── ✦ ",
+            "  ✧ ╱ │ ╲ ✧  ",
+            "   ·  ✦  ·   ",
+        ],
+        [
+            "...C..Y..C...",
+            "..Y.G.Y.G.Y..",
+            ".Y.GG.Y.GG.Y.",
+            "..Y.G.Y.G.Y..",
+            "...C..Y..C...",
+        ],
     ),
     // 22: Faceted Diamond Ice Prism
     (
-        ["     /◆\\     ", "   /░▒▓▒░\\   ", "  < ▒ ❖ ▒ >  ", "   \\░▒▓▒░/   ", "     \\◆/     "],
-        [".....CCC.....", "...CCWWCCC...", "..C.C.W.C.C..", "...CCWWCCC...", ".....CCC....."],
+        [
+            "     /◆\\     ",
+            "   /░▒▓▒░\\   ",
+            "  < ▒ ❖ ▒ >  ",
+            "   \\░▒▓▒░/   ",
+            "     \\◆/     ",
+        ],
+        [
+            ".....CCC.....",
+            "...CCWWCCC...",
+            "..C.C.W.C.C..",
+            "...CCWWCCC...",
+            ".....CCC.....",
+        ],
     ),
     // 23: Plush Crimson Velvet Ribbon Bow
     (
-        ["  ╭──●─●──╮  ", "  │▒░╰◈╯░▒│  ", "  ╰──═⋈═──╯  ", "    ╱ · ╲    ", "   ╱  ✧  ╲   "],
-        ["..RRRPRPRRR..", "..RPPGYGPPR..", "..RRRGGGRRR..", "....R.Y.R....", "...R..Y..R..."],
+        [
+            "  ╭──●─●──╮  ",
+            "  │▒░╰◈╯░▒│  ",
+            "  ╰──═⋈═──╯  ",
+            "    ╱ · ╲    ",
+            "   ╱  ✧  ╲   ",
+        ],
+        [
+            "..RRRPRPRRR..",
+            "..RPPGYGPPR..",
+            "..RRRGGGRRR..",
+            "....R.Y.R....",
+            "...R..Y..R...",
+        ],
     ),
     // 24: Grand Day-24 Nativity Starburst
     (
-        [" ✦  \\ ✧ /  ✦ ", "  ✧ \\│✦│/ ✧  ", " ──═✦ ★ ✦═── ", "  ✧ /│✦│\\ ✧  ", " ✦  / ✧ \\  ✦ "],
-        [".Y..G.Y.G..Y.", "..Y.GGYGG.Y..", ".GGYY.Y.YYGG.", "..Y.GGYGG.Y..", ".Y..G.Y.G..Y."],
+        [
+            " ✦  \\ ✧ /  ✦ ",
+            "  ✧ \\│✦│/ ✧  ",
+            " ──═✦ ★ ✦═── ",
+            "  ✧ /│✦│\\ ✧  ",
+            " ✦  / ✧ \\  ✦ ",
+        ],
+        [
+            ".Y..G.Y.G..Y.",
+            "..Y.GGYGG.Y..",
+            ".GGYY.Y.YYGG.",
+            "..Y.GGYGG.Y..",
+            ".Y..G.Y.G..Y.",
+        ],
     ),
 ];
 
@@ -630,10 +949,9 @@ fn draw_animated_icon(
     let glow_max = glow_lut.len() - 1;
 
     let pulse = 0.5 + 0.5 * (t * if is_grand { 3.0 } else { 1.8 } + idx as f64 * 0.7).sin();
-    let aura_idx =
-        (((0.28 + 0.34 * pulse + if is_grand { 0.22 } else { 0.0 }).clamp(0.0, 1.0) * glow_max as f64)
-            as usize)
-            .min(glow_max);
+    let aura_idx = (((0.28 + 0.34 * pulse + if is_grand { 0.22 } else { 0.0 }).clamp(0.0, 1.0)
+        * glow_max as f64) as usize)
+        .min(glow_max);
     let aura_fg = glow_lut[aura_idx];
     let niche_fg = glow_lut
         [(((0.18 + 0.24 * pulse).clamp(0.0, 1.0) * glow_max as f64) as usize).min(glow_max)];
@@ -674,7 +992,13 @@ fn draw_animated_icon(
                     surf.set_glyph(x, dy + dh - 1, bot_ch, Some(aura_fg), aura_attrs);
                 } else {
                     if rel == 1 || rel == 2 {
-                        surf.set_glyph(x, dy, day_bytes[(rel - 1) as usize] as char, Some(niche_fg), 2);
+                        surf.set_glyph(
+                            x,
+                            dy,
+                            day_bytes[(rel - 1) as usize] as char,
+                            Some(niche_fg),
+                            2,
+                        );
                     } else if rel == dw / 2 {
                         surf.set_glyph(x, dy, '·', Some(aura_fg), 2);
                     } else {
@@ -768,14 +1092,7 @@ fn draw_animated_icon(
                 icon.c_roles.to_vec(),
             )
         } else if dh >= 3 && dw >= 6 {
-            (
-                dx,
-                dy,
-                6,
-                3,
-                icon.c_glyphs.to_vec(),
-                icon.c_roles.to_vec(),
-            )
+            (dx, dy, 6, 3, icon.c_glyphs.to_vec(), icon.c_roles.to_vec())
         } else {
             let fg = icon_color(icon.tiny_r);
             surf.set_glyph(dx + dw / 2, dy + dh / 2, icon.tiny_g, Some(fg), 1);
@@ -925,7 +1242,11 @@ fn draw_animated_icon(
                 }
                 "comet" => {
                     if matches!(ch, '·' | '─' | '═') {
-                        attrs = if (rx_u + step4) % 3 == 0 { 1 } else { 2 };
+                        attrs = if (rx_u + step4).is_multiple_of(3) {
+                            1
+                        } else {
+                            2
+                        };
                     } else if matches!(ch, '☄' | '✦' | '✧') {
                         attrs = 1;
                     }
@@ -1175,17 +1496,7 @@ fn draw_door(
         let leaf_w = (dw as f64 * cos_a).round().max(0.0) as i32;
 
         draw_animated_icon(
-            surf,
-            idx,
-            dx,
-            dy,
-            dw,
-            dh,
-            mode,
-            t,
-            open_amt,
-            glow_lut,
-            wood_fg,
+            surf, idx, dx, dy, dw, dh, mode, t, open_amt, glow_lut, wood_fg,
         );
 
         if leaf_w >= 4 {
@@ -1258,7 +1569,7 @@ fn draw_door(
                     && sx <= dx + dw
                     && dy - 1 <= sy
                     && sy <= dy + dh
-                    && !(dx + 1 <= sx && sx <= dx + dw - 2 && dy + 1 <= sy && sy <= dy + dh - 2)
+                    && !(dx < sx && sx <= dx + dw - 2 && dy < sy && sy <= dy + dh - 2)
                 {
                     let g = SPARK_BURST_GLYPHS[(k + (u * 4.0) as usize) % SPARK_BURST_GLYPHS.len()];
                     surf.set_glyph(sx, sy, g, Some(sp_fg), sp_attrs);
@@ -1268,6 +1579,7 @@ fn draw_door(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_christmas_lights_top(
     surf: &mut Surface,
     cab_x: i32,
@@ -1310,8 +1622,7 @@ fn draw_christmas_lights_top(
 
             if off % 4 == 2 && wire_y + 1 < cab_y - 3 {
                 let bulb_idx = off / 4;
-                let c_fg = fairy_colors
-                    [((bulb_idx + (chase / 3)) as usize) % fairy_colors.len()];
+                let c_fg = fairy_colors[((bulb_idx + (chase / 3)) as usize) % fairy_colors.len()];
                 let lit = ((bulb_idx + chase) % 3) != 0;
                 let bright = ((bulb_idx + chase) % 5) == 0;
                 let bulb_y = wire_y + 1;
@@ -1365,7 +1676,14 @@ fn draw_chalet_roof(
             let star_r = if (twinkle & 1) == 0 { '✧' } else { '✦' };
             let finial = format!("{star_l} ★ {star_r}");
             let finial_w = finial.chars().count() as i32;
-            surf.draw_text(center_x - finial_w / 2, apex_y, &finial, Some(crest_fg), None, 1);
+            surf.draw_text(
+                center_x - finial_w / 2,
+                apex_y,
+                &finial,
+                Some(crest_fg),
+                None,
+                1,
+            );
         }
 
         let slope_rows = 3;
@@ -1644,8 +1962,10 @@ fn draw_side_scenery(
     if cab_x >= 6 && cab_x1 + 6 < cols && cab_h >= 12 {
         let lan_y = cab_y + 3;
         let pulse = 0.5 + 0.5 * (t * 3.4).sin();
-        let flame_fg = glow_lut[(((0.65 + 0.35 * pulse).clamp(0.0, 1.0) * glow_max as f64) as usize).min(glow_max)];
-        let halo_fg = glow_lut[(((0.25 + 0.30 * pulse).clamp(0.0, 1.0) * glow_max as f64) as usize).min(glow_max)];
+        let flame_fg = glow_lut
+            [(((0.65 + 0.35 * pulse).clamp(0.0, 1.0) * glow_max as f64) as usize).min(glow_max)];
+        let halo_fg = glow_lut
+            [(((0.25 + 0.30 * pulse).clamp(0.0, 1.0) * glow_max as f64) as usize).min(glow_max)];
 
         let lx = cab_x - 3;
         surf.draw_text(lx, lan_y, "╭─═", Some(frame_mid), None, 0);
@@ -1672,7 +1992,9 @@ fn draw_side_scenery(
     if cab_x >= 9 && cab_x1 + 9 < cols && cab_y1 >= 10 {
         let lx_base = cab_x - 8;
         let ly_base = cab_y1 - 3;
-        draw_animated_present(surf, lx_base, ly_base, 7, 4, red_fg, gold_fg, star_fg, t, 0.2);
+        draw_animated_present(
+            surf, lx_base, ly_base, 7, 4, red_fg, gold_fg, star_fg, t, 0.2,
+        );
         if ly_base >= 6 {
             draw_animated_present(
                 surf,
@@ -1690,7 +2012,9 @@ fn draw_side_scenery(
 
         let rx_base = cab_x1 + 2;
         let ry_base = cab_y1 - 3;
-        draw_animated_present(surf, rx_base, ry_base, 7, 4, cyan_fg, gold_fg, star_fg, t, 2.5);
+        draw_animated_present(
+            surf, rx_base, ry_base, 7, 4, cyan_fg, gold_fg, star_fg, t, 2.5,
+        );
         if ry_base >= 6 {
             draw_animated_present(
                 surf,
@@ -1707,13 +2031,7 @@ fn draw_side_scenery(
         }
 
         if cab_x >= 16 && cab_x1 + 16 < cols {
-            let tree_rows = [
-                "   ★   ",
-                "  /▲\\  ",
-                " /o▓*\\ ",
-                "/•▓▓▓o\\",
-                "  ░║░  ",
-            ];
+            let tree_rows = ["   ★   ", "  /▲\\  ", " /o▓*\\ ", "/•▓▓▓o\\", "  ░║░  "];
             let base_y = cab_y1 - 4;
             for (side_idx, tx) in [(0_i32, cab_x - 16), (1_i32, cab_x1 + 10)] {
                 if base_y < 1 || base_y + tree_rows.len() as i32 > rows {
@@ -2001,10 +2319,7 @@ impl Animation for AdventCalendar {
                             );
                         }
                     }
-                    if drift_y + 1 < rows
-                        && rel < 0.82
-                        && hash2d(x, drift_y + 1, 53) > rel * 0.65
-                    {
+                    if drift_y + 1 < rows && rel < 0.82 && hash2d(x, drift_y + 1, 53) > rel * 0.65 {
                         surf.set_glyph(
                             x,
                             drift_y + 1,
@@ -2174,11 +2489,11 @@ impl Animation for AdventCalendar {
             let bx = cab_x + (cab_w - bar_len) / 2;
             surf.draw_text(bx, cab_y1, "╡ ", Some(self.frame_hi), None, 1);
             if filled > 0 {
-                let filled_str: String = std::iter::repeat('━').take(filled).collect();
+                let filled_str = "━".repeat(filled);
                 surf.draw_text(bx + 2, cab_y1, &filled_str, Some(self.crest_fg), None, 1);
             }
             if filled < bar_w {
-                let empty_str: String = std::iter::repeat('─').take(bar_w - filled).collect();
+                let empty_str = "─".repeat(bar_w - filled);
                 surf.draw_text(
                     bx + 2 + filled as i32,
                     cab_y1,

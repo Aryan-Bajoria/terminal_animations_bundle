@@ -23,7 +23,9 @@ impl ColorMode {
             Self::TrueColor
         } else if term.contains("256color") || ct.contains("256") {
             Self::Ansi256
-        } else if ct.is_empty() && !matches!(term.as_str(), "ansi" | "vt100" | "xterm" | "linux" | "dumb") {
+        } else if ct.is_empty()
+            && !matches!(term.as_str(), "ansi" | "vt100" | "xterm" | "linux" | "dumb")
+        {
             Self::TrueColor
         } else {
             Self::Ansi16

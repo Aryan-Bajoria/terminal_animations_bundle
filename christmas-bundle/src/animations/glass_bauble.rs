@@ -1,6 +1,6 @@
 use anim_core::{
-    build_oklab_lut, hash2d, lerp_rgb, smoothstep, value_noise2d,
-    AirflowOpts, AnimError, Animation, AnimationMeta, Rgb, Surface, BAYER4, SHADE_BLOCKS, SPARKLE_GLYPHS,
+    build_oklab_lut, hash2d, lerp_rgb, smoothstep, value_noise2d, AirflowOpts, AnimError,
+    Animation, AnimationMeta, Rgb, Surface, BAYER4, SHADE_BLOCKS, SPARKLE_GLYPHS,
 };
 use std::f64::consts::{PI, TAU};
 
@@ -29,22 +29,57 @@ struct PaletteDef {
 
 const RUBY_DEF: PaletteDef = PaletteDef {
     glass: &[(62, 12, 26), (174, 24, 56), (242, 78, 108), (255, 228, 234)],
-    caustic: &[(118, 24, 42), (236, 92, 104), (255, 198, 144), (255, 248, 234)],
-    gold: &[(88, 58, 18), (186, 134, 42), (244, 206, 106), (255, 248, 214)],
+    caustic: &[
+        (118, 24, 42),
+        (236, 92, 104),
+        (255, 198, 144),
+        (255, 248, 234),
+    ],
+    gold: &[
+        (88, 58, 18),
+        (186, 134, 42),
+        (244, 206, 106),
+        (255, 248, 214),
+    ],
     spec: &[(212, 208, 218), (244, 242, 248), (255, 255, 255)],
 };
 
 const EMERALD_DEF: PaletteDef = PaletteDef {
     glass: &[(14, 56, 32), (24, 154, 80), (96, 238, 154), (228, 255, 238)],
-    caustic: &[(24, 92, 58), (72, 218, 134), (196, 252, 178), (246, 255, 236)],
-    gold: &[(92, 64, 20), (192, 142, 46), (246, 212, 112), (255, 248, 218)],
+    caustic: &[
+        (24, 92, 58),
+        (72, 218, 134),
+        (196, 252, 178),
+        (246, 255, 236),
+    ],
+    gold: &[
+        (92, 64, 20),
+        (192, 142, 46),
+        (246, 212, 112),
+        (255, 248, 218),
+    ],
     spec: &[(208, 224, 214), (240, 252, 244), (255, 255, 255)],
 };
 
 const SAPPHIRE_DEF: PaletteDef = PaletteDef {
-    glass: &[(18, 38, 96), (36, 112, 222), (112, 208, 255), (236, 250, 255)],
-    caustic: &[(28, 72, 148), (76, 190, 250), (178, 244, 255), (246, 254, 255)],
-    gold: &[(86, 70, 34), (184, 154, 78), (242, 218, 146), (255, 250, 228)],
+    glass: &[
+        (18, 38, 96),
+        (36, 112, 222),
+        (112, 208, 255),
+        (236, 250, 255),
+    ],
+    caustic: &[
+        (28, 72, 148),
+        (76, 190, 250),
+        (178, 244, 255),
+        (246, 254, 255),
+    ],
+    gold: &[
+        (86, 70, 34),
+        (184, 154, 78),
+        (242, 218, 146),
+        (255, 250, 228),
+    ],
     spec: &[(210, 224, 244), (242, 248, 255), (255, 255, 255)],
 };
 
@@ -160,8 +195,7 @@ impl GlassBaubleAnim {
         let theta = swing_amp * (swing_freq * t + swing_phase).sin();
         let sin_th = theta.sin();
         let cos_th = theta.cos();
-        let spin_phase =
-            t * spin_speed + spin_off + 0.14 * (swing_freq * t + swing_phase).sin();
+        let spin_phase = t * spin_speed + spin_off + 0.14 * (swing_freq * t + swing_phase).sin();
 
         let ay = 0.2;
         let cx = ax + pivot_len * sin_th * 2.0;
@@ -175,9 +209,27 @@ impl GlassBaubleAnim {
 
         // Top ceiling mount + unbroken row-by-row braided suspension cord
         let mount_x = ax.round() as i32;
-        surf.set_glyph(mount_x - 1, 0, '═', Some(self.gold_lut[(m_max * 0.35) as usize]), 2);
-        surf.set_glyph(mount_x, 0, '╤', Some(self.gold_lut[(m_max * 0.80) as usize]), 1);
-        surf.set_glyph(mount_x + 1, 0, '═', Some(self.gold_lut[(m_max * 0.35) as usize]), 2);
+        surf.set_glyph(
+            mount_x - 1,
+            0,
+            '═',
+            Some(self.gold_lut[(m_max * 0.35) as usize]),
+            2,
+        );
+        surf.set_glyph(
+            mount_x,
+            0,
+            '╤',
+            Some(self.gold_lut[(m_max * 0.80) as usize]),
+            1,
+        );
+        surf.set_glyph(
+            mount_x + 1,
+            0,
+            '═',
+            Some(self.gold_lut[(m_max * 0.35) as usize]),
+            2,
+        );
 
         let cap_bot_row = 3.max((cy - radius).ceil() as i32);
         let cap_top_row = cap_bot_row - 2;
@@ -218,7 +270,13 @@ impl GlassBaubleAnim {
         }
 
         if 1 <= ring_row && ring_row < rows {
-            surf.set_glyph(ring_col, ring_row, '◎', Some(self.gold_lut[m_max as usize]), 1);
+            surf.set_glyph(
+                ring_col,
+                ring_row,
+                '◎',
+                Some(self.gold_lut[m_max as usize]),
+                1,
+            );
         }
 
         // Tight bounding box around sphere
@@ -271,8 +329,7 @@ impl GlassBaubleAnim {
                     || (vx * vx + vy_dn * vy_dn) * inv_r2 > 1.0;
                 if is_rim {
                     let ch = contour_glyph(nx, ny);
-                    let caustic_rim =
-                        smoothstep(0.15, 0.90, ny) * smoothstep(-0.2, 0.65, nx);
+                    let caustic_rim = smoothstep(0.15, 0.90, ny) * smoothstep(-0.2, 0.65, nx);
                     let rim_bright = (0.45 + 0.55 * ndotl + 0.42 * caustic_rim).clamp(0.0, 1.0);
                     let fg = if caustic_rim > 0.38 {
                         lerp_rgb(
@@ -300,12 +357,8 @@ impl GlassBaubleAnim {
                 if wx.abs() <= pane_hw && wy.abs() <= pane_hh && nz > 0.34 {
                     if wx.abs() >= mullion_w && wy.abs() >= mullion_w {
                         let edge_u = (wx.abs() / pane_hw).max(wy.abs() / pane_hh);
-                        let glint_pulse =
-                            0.5 + 0.5 * (theta * 3.0 + t * 2.2 + swing_phase).cos();
-                        if wx < -pane_hw * 0.35
-                            && wy < -pane_hh * 0.35
-                            && glint_pulse > 0.72
-                        {
+                        let glint_pulse = 0.5 + 0.5 * (theta * 3.0 + t * 2.2 + swing_phase).cos();
+                        if wx < -pane_hw * 0.35 && wy < -pane_hh * 0.35 && glint_pulse > 0.72 {
                             let ch = if glint_pulse > 0.90 { '✦' } else { '✧' };
                             surf.set_glyph(x, y, ch, Some(self.spec_lut[s_max as usize]), 1);
                         } else if edge_u > 0.80 {
@@ -329,13 +382,7 @@ impl GlassBaubleAnim {
                         }
                         continue;
                     }
-                    surf.set_glyph(
-                        x,
-                        y,
-                        '·',
-                        Some(self.glass_lut[(g_max * 0.28) as usize]),
-                        2,
-                    );
+                    surf.set_glyph(x, y, '·', Some(self.glass_lut[(g_max * 0.28) as usize]), 2);
                     continue;
                 }
 
@@ -353,14 +400,22 @@ impl GlassBaubleAnim {
                     let (ch, attrs) = if belt_style == 1 {
                         if lat.abs() > belt_half * 0.62 {
                             (
-                                if ((u * 8.0) as i32 & 1) == 0 { '=' } else { '-' },
+                                if ((u * 8.0) as i32 & 1) == 0 {
+                                    '='
+                                } else {
+                                    '-'
+                                },
                                 if nz > 0.50 { 0 } else { 2 },
                             )
                         } else if du < 0.26 && lat.abs() < belt_half * 0.44 {
                             ('*', if nz > 0.52 { 1 } else { 0 })
                         } else if du < 0.52 {
                             (
-                                if lat.abs() < belt_half * 0.48 { '+' } else { '·' },
+                                if lat.abs() < belt_half * 0.48 {
+                                    '+'
+                                } else {
+                                    '·'
+                                },
                                 if nz > 0.70 && ndotl > 0.42 {
                                     1
                                 } else if nz > 0.42 {
@@ -371,21 +426,33 @@ impl GlassBaubleAnim {
                             )
                         } else {
                             (
-                                if lat.abs() < belt_half * 0.30 { '-' } else { '·' },
+                                if lat.abs() < belt_half * 0.30 {
+                                    '-'
+                                } else {
+                                    '·'
+                                },
                                 if nz > 0.48 { 0 } else { 2 },
                             )
                         }
                     } else if belt_style == 2 {
                         if lat.abs() > belt_half * 0.62 {
                             (
-                                if ((u * 6.0) as i32 & 1) == 0 { '═' } else { '─' },
+                                if ((u * 6.0) as i32 & 1) == 0 {
+                                    '═'
+                                } else {
+                                    '─'
+                                },
                                 if nz > 0.52 { 0 } else { 2 },
                             )
                         } else if du < 0.24 && lat.abs() < belt_half * 0.46 {
                             ('◇', if nz > 0.54 { 1 } else { 0 })
                         } else if du < 0.48 {
                             (
-                                if lat.abs() < belt_half * 0.42 { '·' } else { '*' },
+                                if lat.abs() < belt_half * 0.42 {
+                                    '·'
+                                } else {
+                                    '*'
+                                },
                                 if nz > 0.72 && ndotl > 0.45 {
                                     1
                                 } else if nz > 0.42 {
@@ -396,20 +463,32 @@ impl GlassBaubleAnim {
                             )
                         } else {
                             (
-                                if lat.abs() < belt_half * 0.32 { '~' } else { '+' },
+                                if lat.abs() < belt_half * 0.32 {
+                                    '~'
+                                } else {
+                                    '+'
+                                },
                                 if nz > 0.48 { 0 } else { 2 },
                             )
                         }
                     } else if lat.abs() > belt_half * 0.64 {
                         (
-                            if ((u * 8.0) as i32 & 1) == 0 { '~' } else { '-' },
+                            if ((u * 8.0) as i32 & 1) == 0 {
+                                '~'
+                            } else {
+                                '-'
+                            },
                             if nz > 0.52 { 0 } else { 2 },
                         )
                     } else if du < 0.24 && lat.abs() < belt_half * 0.46 {
                         ('◆', if nz > 0.55 { 1 } else { 0 })
                     } else if du < 0.46 {
                         (
-                            if lat.abs() < belt_half * 0.48 { '◇' } else { '*' },
+                            if lat.abs() < belt_half * 0.48 {
+                                '◇'
+                            } else {
+                                '*'
+                            },
                             if nz > 0.72 && ndotl > 0.45 {
                                 1
                             } else if nz > 0.42 {
@@ -436,15 +515,10 @@ impl GlassBaubleAnim {
 
                 // 2d. Translucent glass interior + luminous lower-arc caustic crescent
                 let d_caustic = ((nx - caustic_cx) * 0.78).hypot((ny - caustic_cy) * 1.42);
-                let caustic_mask =
-                    smoothstep(0.55, 0.04, d_caustic) * smoothstep(0.06, 0.44, nz);
-                let n_wave = value_noise2d(
-                    nx * 3.2 + t * 0.45 + spin_off,
-                    ny * 3.2 - t * 0.25,
-                    11,
-                );
-                let ripple = 0.5
-                    + 0.5 * (nx * 9.0 - ny * 7.0 + t * 2.6 + n_wave * 2.4 + swing_phase).sin();
+                let caustic_mask = smoothstep(0.55, 0.04, d_caustic) * smoothstep(0.06, 0.44, nz);
+                let n_wave = value_noise2d(nx * 3.2 + t * 0.45 + spin_off, ny * 3.2 - t * 0.25, 11);
+                let ripple =
+                    0.5 + 0.5 * (nx * 9.0 - ny * 7.0 + t * 2.6 + n_wave * 2.4 + swing_phase).sin();
                 let caustic = caustic_mask * (0.58 + 0.42 * ripple);
 
                 let tw_rate = 2.0 + 3.2 * hash2d(x, y, 7);
@@ -466,7 +540,11 @@ impl GlassBaubleAnim {
                         (ch, if c_dither > 0.74 { 1 } else { 0 })
                     } else if caustic > 0.30 {
                         let ch = if tw > 0.76 {
-                            if tw > 0.88 { '+' } else { ':' }
+                            if tw > 0.88 {
+                                '+'
+                            } else {
+                                ':'
+                            }
                         } else {
                             SHADE_BLOCKS[if c_dither > 0.42 { 2 } else { 1 }]
                         };
@@ -485,8 +563,8 @@ impl GlassBaubleAnim {
 
                 if dithered > 0.30 {
                     let idx = if dithered > 0.60 { 2 } else { 1 };
-                    let fg = self.glass_lut
-                        [((0.18 + dithered * 0.72).clamp(0.0, 1.0) * g_max) as usize];
+                    let fg =
+                        self.glass_lut[((0.18 + dithered * 0.72).clamp(0.0, 1.0) * g_max) as usize];
                     let attrs = if dithered > 0.52 { 0 } else { 2 };
                     surf.set_glyph(x, y, SHADE_BLOCKS[idx], Some(fg), attrs);
                 } else if tw > 0.93 && hash2d(x, y, 59) > 0.58 {
@@ -702,8 +780,9 @@ impl Animation for GlassBaubleAnim {
             let sway_amp = if sn.layer == 0 { 1.6 } else { 2.8 };
             let wind_drift = (if sn.layer == 0 { 0.35 } else { 0.70 }) * t;
             let mx = (sn.sx_f * cols as f64
-                    + wind_drift
-                    + (t * sn.sway_freq + sn.sway_off).sin() * sway_amp).rem_euclid(cols as f64) as i32;
+                + wind_drift
+                + (t * sn.sway_freq + sn.sway_off).sin() * sway_amp)
+                .rem_euclid(cols as f64) as i32;
             let my = (sn.sy_f * rows as f64 + t * sn.fall_spd).rem_euclid(rows as f64) as i32;
             if my <= 0 || my >= rows - 1 {
                 continue;
@@ -746,7 +825,8 @@ impl Animation for GlassBaubleAnim {
 
         // 5. Sparse floating dust sparkles in quiet open bg=None space
         for ds in &self.dust_seeds {
-            let mx = (ds.sx_f * cols as f64 + (t * 0.42 + ds.tw_off).sin() * 2.2).rem_euclid(cols as f64) as i32;
+            let mx = (ds.sx_f * cols as f64 + (t * 0.42 + ds.tw_off).sin() * 2.2)
+                .rem_euclid(cols as f64) as i32;
             let my = (ds.sy_f * rows as f64 + t * ds.speed).rem_euclid(rows as f64) as i32;
             if my <= 0 || my >= rows - 1 {
                 continue;

@@ -1,6 +1,6 @@
 use anim_core::{
-    build_oklab_lut, hash2d, scale_rgb, smoothstep, AirflowOpts, AnimError,
-    Animation, AnimationMeta, Rgb, Surface, BAYER4, SHADE_BLOCKS, SPARKLE_GLYPHS,
+    build_oklab_lut, hash2d, scale_rgb, smoothstep, AirflowOpts, AnimError, Animation,
+    AnimationMeta, Rgb, Surface, BAYER4, SHADE_BLOCKS, SPARKLE_GLYPHS,
 };
 use std::f64::consts::TAU;
 
@@ -33,28 +33,73 @@ const WARM_SPEC: PaletteSpec = PaletteSpec {
     families: [
         [(36, 18, 6), (168, 96, 20), (248, 192, 68), (255, 246, 208)],
         [(46, 18, 10), (188, 78, 28), (252, 148, 64), (255, 236, 198)],
-        [(48, 20, 26), (182, 72, 84), (246, 152, 156), (255, 234, 232)],
-        [(42, 32, 20), (158, 130, 88), (236, 210, 158), (255, 252, 238)],
+        [
+            (48, 20, 26),
+            (182, 72, 84),
+            (246, 152, 156),
+            (255, 234, 232),
+        ],
+        [
+            (42, 32, 20),
+            (158, 130, 88),
+            (236, 210, 158),
+            (255, 252, 238),
+        ],
     ],
 };
 
 const FESTIVE_SPEC: PaletteSpec = PaletteSpec {
     wire: (96, 86, 116),
     families: [
-        [(50, 10, 18), (194, 34, 56), (255, 116, 132), (255, 226, 228)],
-        [(10, 44, 28), (24, 162, 92), (102, 240, 162), (226, 255, 238)],
+        [
+            (50, 10, 18),
+            (194, 34, 56),
+            (255, 116, 132),
+            (255, 226, 228),
+        ],
+        [
+            (10, 44, 28),
+            (24, 162, 92),
+            (102, 240, 162),
+            (226, 255, 238),
+        ],
         [(44, 22, 6), (182, 114, 20), (252, 200, 74), (255, 248, 212)],
-        [(48, 12, 38), (182, 46, 128), (246, 134, 202), (255, 226, 244)],
+        [
+            (48, 12, 38),
+            (182, 46, 128),
+            (246, 134, 202),
+            (255, 226, 244),
+        ],
     ],
 };
 
 const ARCTIC_SPEC: PaletteSpec = PaletteSpec {
     wire: (74, 102, 136),
     families: [
-        [(12, 40, 74), (30, 154, 222), (126, 232, 255), (236, 252, 255)],
-        [(22, 28, 82), (86, 106, 222), (176, 192, 255), (242, 246, 255)],
-        [(12, 48, 58), (36, 172, 176), (136, 242, 236), (236, 255, 254)],
-        [(34, 44, 68), (126, 152, 194), (208, 228, 252), (250, 253, 255)],
+        [
+            (12, 40, 74),
+            (30, 154, 222),
+            (126, 232, 255),
+            (236, 252, 255),
+        ],
+        [
+            (22, 28, 82),
+            (86, 106, 222),
+            (176, 192, 255),
+            (242, 246, 255),
+        ],
+        [
+            (12, 48, 58),
+            (36, 172, 176),
+            (136, 242, 236),
+            (236, 255, 254),
+        ],
+        [
+            (34, 44, 68),
+            (126, 152, 194),
+            (208, 228, 252),
+            (250, 253, 255),
+        ],
     ],
 };
 
@@ -326,7 +371,11 @@ fn catenary_glyph(swag_u: f64, slope_vis: f64, is_bg: bool, is_peak: bool) -> ch
     if (0.36..=0.64).contains(&swag_u) {
         return if is_bg { '-' } else { '_' };
     }
-    if !is_bg { '~' } else { '-' }
+    if !is_bg {
+        '~'
+    } else {
+        '-'
+    }
 }
 
 #[inline]
@@ -363,8 +412,7 @@ impl Animation for FairyBokehAnim {
         // 1. Draped ASCII catenary wires across the upper canopy
         let peak_step = 0.5 * n_swags as f64 / 1.max(cols) as f64;
         for x in 0..cols {
-            let (y_bg, su_bg, sl_bg) =
-                catenary_y(x, cols, n_swags, sag_rows * 1.15, 0.85, t, 0.5);
+            let (y_bg, su_bg, sl_bg) = catenary_y(x, cols, n_swags, sag_rows * 1.15, 0.85, t, 0.5);
             let iy_bg = y_bg.round() as i32;
             if 0 <= iy_bg && iy_bg < rows {
                 let is_peak_bg = su_bg < peak_step || su_bg > 1.0 - peak_step;
@@ -441,8 +489,7 @@ impl Animation for FairyBokehAnim {
 
             for y in y_start..=y_end {
                 let frac = (y - y_start) as f64 / span;
-                let sway =
-                    (t * sway_freq + phase - frac * 1.35).sin() * sway_amp * frac.powf(1.15);
+                let sway = (t * sway_freq + phase - frac * 1.35).sin() * sway_amp * frac.powf(1.15);
                 let x = (anchor_x + sway).round() as i32;
                 let dist_pulse = pulse_pos - (y - y_start) as f64;
 
@@ -569,8 +616,8 @@ impl Animation for FairyBokehAnim {
                             continue;
                         }
                         let b_off = b_row[(x & 3) as usize];
-                        let ring_density = smoothstep(1.06, 0.65, nr)
-                            * (0.36 + 0.42 * smoothstep(0.15, 0.78, nr));
+                        let ring_density =
+                            smoothstep(1.06, 0.65, nr) * (0.36 + 0.42 * smoothstep(0.15, 0.78, nr));
                         let dithered = ring_density + b_off * 0.34;
                         if dithered > 0.38 {
                             let glyph = if dithered > 0.55 { SHADE_SOFT } else { '·' };
@@ -602,11 +649,23 @@ impl Animation for FairyBokehAnim {
                             let adx = dx.abs();
                             let ady = dy.abs();
                             let glyph = if nr >= 0.90 && adx > ady * 1.35 {
-                                if dx < 0.0 { '(' } else { ')' }
+                                if dx < 0.0 {
+                                    '('
+                                } else {
+                                    ')'
+                                }
                             } else if nr >= 0.92 && adx < 0.70 && dy != 0.0 {
-                                if energy > 0.62 { '~' } else { '─' }
+                                if energy > 0.62 {
+                                    '~'
+                                } else {
+                                    '─'
+                                }
                             } else if ring_val > 0.68 {
-                                if energy > 0.56 { SHADE_MID } else { '○' }
+                                if energy > 0.56 {
+                                    SHADE_MID
+                                } else {
+                                    '○'
+                                }
                             } else if ring_val > 0.42 {
                                 if (x + y).rem_euclid(3) == 0 {
                                     '◦'
@@ -658,13 +717,18 @@ impl Animation for FairyBokehAnim {
                                     SPARKLE_GLYPHS[4]
                                 }
                             } else {
-                                NEAR_CORES[(shimmer_tick + x + y).rem_euclid(NEAR_CORES.len() as i32)
+                                NEAR_CORES[(shimmer_tick + x + y)
+                                    .rem_euclid(NEAR_CORES.len() as i32)
                                     as usize]
                             };
                             sc.splat(x, y, 2, 0.96, glyph, core_rgb, 1, true);
                         } else if nr <= 0.74 {
                             let glyph = if dx.abs() < 0.28 || dy.abs() < 0.45 {
-                                if peak_twinkle { '+' } else { SHADE_DENSE }
+                                if peak_twinkle {
+                                    '+'
+                                } else {
+                                    SHADE_DENSE
+                                }
                             } else if nr > 0.55 {
                                 SHADE_MID
                             } else {
@@ -679,7 +743,11 @@ impl Animation for FairyBokehAnim {
                             let adx = dx.abs();
                             let ady = dy.abs();
                             let glyph = if adx > ady * 1.45 && nr > 0.92 {
-                                if dx < 0.0 { '(' } else { ')' }
+                                if dx < 0.0 {
+                                    '('
+                                } else {
+                                    ')'
+                                }
                             } else if nr < 0.98 {
                                 SHADE_SOFT
                             } else {

@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anim_core::{
-    build_oklab_lut, AirflowOpts, AnimError, Animation, AnimationMeta,
-    KeyAction, RenderMode, Rgb, Surface, UpAxis,
+    build_oklab_lut, AirflowOpts, AnimError, Animation, AnimationMeta, KeyAction, RenderMode, Rgb,
+    Surface, UpAxis,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -182,12 +182,22 @@ impl ModelSource {
     }
 }
 
+#[allow(clippy::large_enum_variant)]
 enum ActiveView {
     Pixels(PixelView),
     Text(View),
 }
 
-type ViewKey = ((usize, usize), u64, u64, u64, RenderMode, (ModelSource, i32));
+type ViewKey = (
+    (usize, usize),
+    u64,
+    u64,
+    u64,
+    RenderMode,
+    (ModelSource, i32),
+);
+
+type CachedFlow = ((ModelSource, i32), (Arc<Mesh>, Arc<Flow>));
 
 struct Tunnel {
     canvas: Option<KittyCanvas>,
@@ -208,7 +218,7 @@ struct Tunnel {
     yaw: i32,
     view: Option<ActiveView>,
     view_key: Option<ViewKey>,
-    flows: Vec<((ModelSource, i32), (Arc<Mesh>, Arc<Flow>))>,
+    flows: Vec<CachedFlow>,
     message: String,
     message_until: f64,
     last_t: f64,
@@ -235,7 +245,11 @@ impl Tunnel {
             ));
         }
         let modes: Vec<RenderMode> = if canvas.is_some() {
-            vec![RenderMode::Pixels, RenderMode::Halfblock, RenderMode::Braille]
+            vec![
+                RenderMode::Pixels,
+                RenderMode::Halfblock,
+                RenderMode::Braille,
+            ]
         } else {
             vec![RenderMode::Halfblock, RenderMode::Braille]
         };
@@ -309,8 +323,9 @@ impl Tunnel {
                 Ok((prepped, true))
             }
             ModelSource::Preset(name) => {
-                let (factory, on_floor) = get_preset(name)
-                    .ok_or_else(|| AnimError::InvalidOption(format!("unknown model preset {name:?}")))?;
+                let (factory, on_floor) = get_preset(name).ok_or_else(|| {
+                    AnimError::InvalidOption(format!("unknown model preset {name:?}"))
+                })?;
                 let prepped = prepare(&factory(), on_floor, 0.0)?;
                 Ok((prepped, on_floor))
             }

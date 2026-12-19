@@ -1,8 +1,8 @@
 use std::f64::consts::PI;
 
 use anim_core::{
-    braille_char, build_oklab_lut, ease_in_out_cubic, lerp_rgb, AirflowOpts, AnimError,
-    Animation, AnimationMeta, BoxStyle, Rgb, Surface, BRAILLE_BIT,
+    braille_char, build_oklab_lut, ease_in_out_cubic, lerp_rgb, AirflowOpts, AnimError, Animation,
+    AnimationMeta, BoxStyle, Rgb, Surface, BRAILLE_BIT,
 };
 
 pub const META: AnimationMeta = AnimationMeta {
@@ -35,7 +35,12 @@ fn palette_spec(palette: &str) -> PaletteSpec {
             phosphor_code: "P3 AMBER CRT",
         },
         "ice" => PaletteSpec {
-            stops: [(16, 46, 84), (24, 140, 198), (110, 234, 252), (238, 252, 255)],
+            stops: [
+                (16, 46, 84),
+                (24, 140, 198),
+                (110, 234, 252),
+                (238, 252, 255),
+            ],
             ch2_tint: (152, 176, 255),
             phosphor_code: "P11 ICE CYAN",
         },
@@ -117,56 +122,66 @@ impl ScopeLayout {
         let iw = (bw - 2).max(10);
         let ih = (bh - 2).max(6);
 
-        let (mode, scope_w, scope_h, scope_x, scope_y, div_x, panel_x, panel_inner_w, wave_w, wave_h) =
-            if iw >= 66 && ih >= 16 {
-                let panel_w = ((iw as f64 * 0.33) as i32).max(27).min(34);
-                let scope_w = iw - panel_w - 1;
-                let div_x = ix0 + scope_w;
-                let panel_x = div_x + 2;
-                let panel_inner_w = (panel_w - 2).max(12);
-                let wave_w = panel_inner_w.max(12);
-                let wave_h = if ih >= 26 { 5 } else { 4 };
-                (
-                    LayoutMode::Split,
-                    scope_w,
-                    ih,
-                    ix0,
-                    iy0,
-                    div_x,
-                    panel_x,
-                    panel_inner_w,
-                    wave_w,
-                    wave_h,
-                )
-            } else if ih >= 13 && iw >= 34 {
-                let panel_inner_w = (iw - 2).max(12);
-                let wave_w = ((panel_inner_w - 4) / 2).max(10);
-                (
-                    LayoutMode::Stacked,
-                    iw,
-                    ih - 4,
-                    ix0,
-                    iy0,
-                    -1,
-                    ix0 + 1,
-                    panel_inner_w,
-                    wave_w,
-                    2,
-                )
-            } else {
-                (
-                    LayoutMode::Minimal,
-                    iw,
-                    (ih - 1).max(4),
-                    ix0,
-                    iy0,
-                    -1,
-                    ix0 + 1,
-                    (iw - 2).max(8),
-                    0,
-                    0,
-                )
-            };
+        let (
+            mode,
+            scope_w,
+            scope_h,
+            scope_x,
+            scope_y,
+            div_x,
+            panel_x,
+            panel_inner_w,
+            wave_w,
+            wave_h,
+        ) = if iw >= 66 && ih >= 16 {
+            let panel_w = ((iw as f64 * 0.33) as i32).clamp(27, 34);
+            let scope_w = iw - panel_w - 1;
+            let div_x = ix0 + scope_w;
+            let panel_x = div_x + 2;
+            let panel_inner_w = (panel_w - 2).max(12);
+            let wave_w = panel_inner_w.max(12);
+            let wave_h = if ih >= 26 { 5 } else { 4 };
+            (
+                LayoutMode::Split,
+                scope_w,
+                ih,
+                ix0,
+                iy0,
+                div_x,
+                panel_x,
+                panel_inner_w,
+                wave_w,
+                wave_h,
+            )
+        } else if ih >= 13 && iw >= 34 {
+            let panel_inner_w = (iw - 2).max(12);
+            let wave_w = ((panel_inner_w - 4) / 2).max(10);
+            (
+                LayoutMode::Stacked,
+                iw,
+                ih - 4,
+                ix0,
+                iy0,
+                -1,
+                ix0 + 1,
+                panel_inner_w,
+                wave_w,
+                2,
+            )
+        } else {
+            (
+                LayoutMode::Minimal,
+                iw,
+                (ih - 1).max(4),
+                ix0,
+                iy0,
+                -1,
+                ix0 + 1,
+                (iw - 2).max(8),
+                0,
+                0,
+            )
+        };
 
         let sub_w = scope_w * 2;
         let sub_h = scope_h * 4;
@@ -175,7 +190,9 @@ impl ScopeLayout {
         let scx = scope_x + scope_w / 2;
         let scy = scope_y + scope_h / 2;
         let gx = ((half_px * 0.5).round() as i32).min(scope_w / 2 - 2).max(4);
-        let gy = ((half_px * 0.25).round() as i32).min(scope_h / 2 - 1).max(2);
+        let gy = ((half_px * 0.25).round() as i32)
+            .min(scope_h / 2 - 1)
+            .max(2);
 
         let scope_len = (scope_w * scope_h) as usize;
         let wave_len = (wave_w * wave_h.max(1)).max(1) as usize;
@@ -216,6 +233,7 @@ impl ScopeLayout {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn plot_braille_segment(
     mask_buf: &mut [u8],
     energy_buf: &mut [f64],
@@ -427,7 +445,7 @@ impl Animation for OscilloscopeAnim {
         if self
             .cache
             .as_ref()
-            .map_or(true, |c| c.cols != cols || c.rows != rows)
+            .is_none_or(|c| c.cols != cols || c.rows != rows)
         {
             self.cache = Some(ScopeLayout::new(cols, rows));
         }
@@ -492,7 +510,11 @@ impl Animation for OscilloscopeAnim {
                 cfg.bx + cfg.bw - trig_len - 2,
                 cfg.by,
                 trig_badge,
-                Some(if trig_pulse { self.head_fg } else { self.dim_text_fg }),
+                Some(if trig_pulse {
+                    self.head_fg
+                } else {
+                    self.dim_text_fg
+                }),
                 None,
                 if trig_pulse { 1 } else { 2 },
             );
@@ -667,7 +689,11 @@ impl Animation for OscilloscopeAnim {
                         px0,
                         cfg.iy0 + 1,
                         &take_chars(&format!("RATIO {r_pad} {bar}"), pw_u),
-                        Some(if morph > 0.02 { self.head_fg } else { self.label_fg }),
+                        Some(if morph > 0.02 {
+                            self.head_fg
+                        } else {
+                            self.label_fg
+                        }),
                         None,
                         0,
                     );
@@ -766,10 +792,13 @@ impl Animation for OscilloscopeAnim {
                             let d_a = (f_khz - a).abs();
                             let d_b = (f_khz - b).abs();
                             let d_sum = (f_khz - ((a - b).abs() + 0.5).min(5.8)).abs();
-                            let p_a = (-d_a * d_a * 14.0).exp() * (0.88 + 0.12 * (t * 5.0 + bi as f64).sin());
-                            let p_b = (-d_b * d_b * 14.0).exp() * (0.85 + 0.15 * (t * 4.4 + bi as f64).cos());
+                            let p_a = (-d_a * d_a * 14.0).exp()
+                                * (0.88 + 0.12 * (t * 5.0 + bi as f64).sin());
+                            let p_b = (-d_b * d_b * 14.0).exp()
+                                * (0.85 + 0.15 * (t * 4.4 + bi as f64).cos());
                             let p_side = (-d_sum * d_sum * 18.0).exp() * 0.34;
-                            let noise = 0.06 + 0.06 * (0.5 + 0.5 * (bi as f64 * 7.3 + t * 9.0).sin());
+                            let noise =
+                                0.06 + 0.06 * (0.5 + 0.5 * (bi as f64 * 7.3 + t * 9.0).sin());
                             let amp = (p_a.max(p_b).max(p_side) + noise).clamp(0.0, 1.0);
                             let is_ch2 = p_b > p_a && p_b > 0.25;
                             let level_px = amp * spec_h as f64;
@@ -781,11 +810,21 @@ impl Animation for OscilloscopeAnim {
                                 }
                                 let g_idx = ((cell_fill * 8.0 + 0.5) as usize).clamp(1, 8);
                                 let fg_b = if is_ch2 {
-                                    self.ch2_lut[(((0.35 + amp * 0.65).clamp(0.0, 1.0) * ch2_max as f64) as usize).min(ch2_max)]
+                                    self.ch2_lut[(((0.35 + amp * 0.65).clamp(0.0, 1.0)
+                                        * ch2_max as f64)
+                                        as usize)
+                                        .min(ch2_max)]
                                 } else {
-                                    self.lut[(((0.30 + amp * 0.70).clamp(0.0, 1.0) * max_idx as f64) as usize).min(max_idx)]
+                                    self.lut
+                                        [(((0.30 + amp * 0.70).clamp(0.0, 1.0) * max_idx as f64)
+                                            as usize)
+                                            .min(max_idx)]
                                 };
-                                let attrs = if amp > 0.72 && row_off == spec_h - 1 { 1 } else { 0 };
+                                let attrs = if amp > 0.72 && row_off == spec_h - 1 {
+                                    1
+                                } else {
+                                    0
+                                };
                                 surf.set_glyph(px0 + bi, ry, BARS[g_idx], Some(fg_b), attrs);
                             }
                         }
@@ -834,12 +873,22 @@ impl Animation for OscilloscopeAnim {
                         );
                         cur_y += 1;
 
-                        let m_w = (pw - 7).min(19).max(8);
+                        let m_w = (pw - 7).clamp(8, 19);
                         let mid_m = m_w / 2;
                         let ch2_fg = self.ch2_lut[self.ch2_lut.len() - 4];
-                        for (m_lbl, m_val, m_fg) in [("CH1", x_inst, self.label_fg), ("CH2", y_inst, ch2_fg)] {
-                            let pos = (((m_val * 0.5 + 0.5) * (m_w - 1) as f64).round() as i32).clamp(0, m_w - 1);
-                            surf.draw_text(px0, cur_y, &format!("{m_lbl} ["), Some(self.dim_text_fg), None, 2);
+                        for (m_lbl, m_val, m_fg) in
+                            [("CH1", x_inst, self.label_fg), ("CH2", y_inst, ch2_fg)]
+                        {
+                            let pos = (((m_val * 0.5 + 0.5) * (m_w - 1) as f64).round() as i32)
+                                .clamp(0, m_w - 1);
+                            surf.draw_text(
+                                px0,
+                                cur_y,
+                                &format!("{m_lbl} ["),
+                                Some(self.dim_text_fg),
+                                None,
+                                2,
+                            );
                             for mi in 0..m_w {
                                 if mi == pos {
                                     surf.set_glyph(px0 + 5 + mi, cur_y, '●', Some(self.head_fg), 1);
@@ -878,7 +927,10 @@ impl Animation for OscilloscopeAnim {
                             px0,
                             cur_y,
                             &take_chars(
-                                &format!("VEC({})  cos:{cos_d:+.2} sin:{sin_d:+.2}", PH_ARROWS[p_ang]),
+                                &format!(
+                                    "VEC({})  cos:{cos_d:+.2} sin:{sin_d:+.2}",
+                                    PH_ARROWS[p_ang]
+                                ),
                                 pw_u,
                             ),
                             Some(self.ch2_lut[self.ch2_lut.len() - 4]),
@@ -906,25 +958,38 @@ impl Animation for OscilloscopeAnim {
                         }
                         let d_gain = DIAL_CHARS[((t * 0.7).rem_euclid(8.0) as usize) % 8];
                         let d_phase = DIAL_CHARS[((deg / 45.0).rem_euclid(8.0) as usize) % 8];
-                        let d_decay = DIAL_CHARS[((2.0 + morph * 4.0).rem_euclid(8.0) as usize) % 8];
+                        let d_decay =
+                            DIAL_CHARS[((2.0 + morph * 4.0).rem_euclid(8.0) as usize) % 8];
                         surf.draw_text(
                             px0,
                             cur_y,
-                            &take_chars(&format!("({d_gain})GAIN  ({d_phase})PHASE  ({d_decay})DEC"), pw_u),
+                            &take_chars(
+                                &format!("({d_gain})GAIN  ({d_phase})PHASE  ({d_decay})DEC"),
+                                pw_u,
+                            ),
                             Some(self.label_fg),
                             None,
                             0,
                         );
                         cur_y += 1;
                         let pll_on = morph < 0.05;
-                        let s1 = if pll_on { "● PLL LOCK  " } else { "○ SLEWING   " };
+                        let s1 = if pll_on {
+                            "● PLL LOCK  "
+                        } else {
+                            "○ SLEWING   "
+                        };
                         let s2 = if !pll_on { "● MORPH" } else { "● PERSIST" };
-                        let status_line = format!("{s1}{}", take_chars(s2, pw_u.saturating_sub(12)));
+                        let status_line =
+                            format!("{s1}{}", take_chars(s2, pw_u.saturating_sub(12)));
                         surf.draw_text(
                             px0,
                             cur_y,
                             &status_line,
-                            Some(if pll_on { self.head_fg } else { self.ch2_lut[self.ch2_lut.len() - 4] }),
+                            Some(if pll_on {
+                                self.head_fg
+                            } else {
+                                self.ch2_lut[self.ch2_lut.len() - 4]
+                            }),
                             None,
                             if !pll_on { 1 } else { 0 },
                         );
@@ -943,7 +1008,11 @@ impl Animation for OscilloscopeAnim {
                                         qx,
                                         cur_y,
                                         &tag,
-                                        Some(if ri == idx0 { self.head_fg } else { self.dim_text_fg }),
+                                        Some(if ri == idx0 {
+                                            self.head_fg
+                                        } else {
+                                            self.dim_text_fg
+                                        }),
                                         None,
                                         if ri == idx0 { 1 } else { 2 },
                                     );
@@ -956,8 +1025,22 @@ impl Animation for OscilloscopeAnim {
                     if foot_y > ch2_y + wave_h + 1 {
                         surf.draw_text(px0, foot_y - 1, &sep_line, Some(self.bezel_fg), None, 2);
                     }
-                    surf.draw_text(px0, foot_y, &take_chars("TRIG: CH2 ↑   SLOPE +", pw_u), Some(self.dim_text_fg), None, 2);
-                    surf.draw_text(px0, foot_y + 1, &take_chars("TB: 2.0ms/div  DC CPL", pw_u), Some(self.dim_text_fg), None, 2);
+                    surf.draw_text(
+                        px0,
+                        foot_y,
+                        &take_chars("TRIG: CH2 ↑   SLOPE +", pw_u),
+                        Some(self.dim_text_fg),
+                        None,
+                        2,
+                    );
+                    surf.draw_text(
+                        px0,
+                        foot_y + 1,
+                        &take_chars("TB: 2.0ms/div  DC CPL", pw_u),
+                        Some(self.dim_text_fg),
+                        None,
+                        2,
+                    );
                     surf.draw_text(
                         px0,
                         foot_y + 2,
@@ -1071,7 +1154,10 @@ impl Animation for OscilloscopeAnim {
                 surf.draw_text(
                     px0,
                     strip_y - 1,
-                    &take_chars(&format!("RATIO {ratio_str} · Δφ {deg:5.1}° · TRIG CH2↑"), pw_u),
+                    &take_chars(
+                        &format!("RATIO {ratio_str} · Δφ {deg:5.1}° · TRIG CH2↑"),
+                        pw_u,
+                    ),
                     Some(self.label_fg),
                     None,
                     1,
@@ -1095,7 +1181,14 @@ impl Animation for OscilloscopeAnim {
                     0.58,
                 );
                 let ch2_x = px0 + wave_w + 2;
-                surf.draw_text(ch2_x, strip_y, "Y", Some(self.ch2_lut[self.ch2_lut.len() - 4]), None, 0);
+                surf.draw_text(
+                    ch2_x,
+                    strip_y,
+                    "Y",
+                    Some(self.ch2_lut[self.ch2_lut.len() - 4]),
+                    None,
+                    0,
+                );
                 Self::draw_waveform_strip(
                     surf,
                     &mut cfg.wave_mask,

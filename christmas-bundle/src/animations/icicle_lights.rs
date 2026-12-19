@@ -34,21 +34,66 @@ struct PaletteSpec {
 fn palette_spec(palette: &str) -> PaletteSpec {
     match palette {
         "aurora" => PaletteSpec {
-            dormant: &[(24, 62, 82), (42, 124, 140), (98, 194, 190), (192, 242, 236)],
-            pulse: &[(84, 58, 176), (38, 194, 158), (140, 250, 190), (242, 255, 246)],
-            snow: &[(52, 66, 102), (88, 136, 156), (164, 220, 218), (232, 250, 246)],
+            dormant: &[
+                (24, 62, 82),
+                (42, 124, 140),
+                (98, 194, 190),
+                (192, 242, 236),
+            ],
+            pulse: &[
+                (84, 58, 176),
+                (38, 194, 158),
+                (140, 250, 190),
+                (242, 255, 246),
+            ],
+            snow: &[
+                (52, 66, 102),
+                (88, 136, 156),
+                (164, 220, 218),
+                (232, 250, 246),
+            ],
             eave: &[(34, 44, 72), (62, 86, 118)],
         },
         "candlelight" => PaletteSpec {
-            dormant: &[(46, 48, 78), (88, 98, 138), (148, 160, 196), (218, 224, 242)],
-            pulse: &[(122, 48, 20), (224, 128, 36), (252, 210, 112), (255, 250, 228)],
-            snow: &[(62, 60, 82), (118, 112, 134), (190, 182, 194), (244, 238, 230)],
+            dormant: &[
+                (46, 48, 78),
+                (88, 98, 138),
+                (148, 160, 196),
+                (218, 224, 242),
+            ],
+            pulse: &[
+                (122, 48, 20),
+                (224, 128, 36),
+                (252, 210, 112),
+                (255, 250, 228),
+            ],
+            snow: &[
+                (62, 60, 82),
+                (118, 112, 134),
+                (190, 182, 194),
+                (244, 238, 230),
+            ],
             eave: &[(46, 38, 52), (86, 70, 84)],
         },
         _ => PaletteSpec {
-            dormant: &[(26, 56, 98), (52, 116, 174), (116, 188, 232), (206, 238, 255)],
-            pulse: &[(32, 92, 166), (48, 190, 240), (146, 246, 255), (246, 253, 255)],
-            snow: &[(54, 76, 112), (104, 146, 188), (176, 214, 242), (236, 248, 255)],
+            dormant: &[
+                (26, 56, 98),
+                (52, 116, 174),
+                (116, 188, 232),
+                (206, 238, 255),
+            ],
+            pulse: &[
+                (32, 92, 166),
+                (48, 190, 240),
+                (146, 246, 255),
+                (246, 253, 255),
+            ],
+            snow: &[
+                (54, 76, 112),
+                (104, 146, 188),
+                (176, 214, 242),
+                (236, 248, 255),
+            ],
             eave: &[(32, 42, 68), (64, 84, 122)],
         },
     }
@@ -180,18 +225,16 @@ fn build_layout(cols_u: usize, rows_u: usize) -> Layout {
             1
         };
 
-        let left_reach =
-            if base_width >= 3 || (base_width == 2 && hash2d(idx, 5, 19) < 0.5) {
-                1
-            } else {
-                0
-            };
-        let right_reach =
-            if base_width >= 3 || (base_width == 2 && left_reach == 0) {
-                1
-            } else {
-                0
-            };
+        let left_reach = if base_width >= 3 || (base_width == 2 && hash2d(idx, 5, 19) < 0.5) {
+            1
+        } else {
+            0
+        };
+        let right_reach = if base_width >= 3 || (base_width == 2 && left_reach == 0) {
+            1
+        } else {
+            0
+        };
 
         if cx - left_reach <= last_right + 1 {
             let shift = (last_right + 2 + left_reach) - cx;
@@ -215,7 +258,10 @@ fn build_layout(cols_u: usize, rows_u: usize) -> Layout {
 
         let ic_index = icicles.len();
         for &rx in top_span {
-            if let Some(slot) = usize::try_from(rx).ok().and_then(|i| root_lookup.get_mut(i)) {
+            if let Some(slot) = usize::try_from(rx)
+                .ok()
+                .and_then(|i| root_lookup.get_mut(i))
+            {
                 *slot = Some(ic_index);
             }
         }
@@ -257,7 +303,7 @@ fn build_layout(cols_u: usize, rows_u: usize) -> Layout {
         {
             continue;
         }
-        stars.push((sx, sy, hash2d(s, 31, 307) * 6.28318));
+        stars.push((sx, sy, hash2d(s, 31, 307) * std::f64::consts::TAU));
     }
 
     Layout {
@@ -516,7 +562,8 @@ impl Animation for IcicleLights {
                         (0.36 + 0.18 * shimmer - 0.10 * rel_y).clamp(0.0, 1.0)
                     };
 
-                    let dormant_fg = self.dormant_lut[((d_norm * d_max as f64) as usize).min(d_max)];
+                    let dormant_fg =
+                        self.dormant_lut[((d_norm * d_max as f64) as usize).min(d_max)];
 
                     if energy > 0.84 || head_dist_min < 1.15 {
                         let ch = if is_tip {
@@ -648,7 +695,11 @@ impl Animation for IcicleLights {
             }
 
             // Layer 4: Luminous Matrix-style droplets detaching from icicle tip
-            let drop_x = ic.rows_cols.last().and_then(|r| r.first().copied()).unwrap_or(ic.center_x);
+            let drop_x = ic
+                .rows_cols
+                .last()
+                .and_then(|r| r.first().copied())
+                .unwrap_or(ic.center_x);
             for &age in &ages {
                 if age < cascade_dur {
                     continue;
@@ -676,8 +727,9 @@ impl Animation for IcicleLights {
                     if fade_bottom < 0.34 {
                         d_glyph = '·';
                     }
-                    let d_fg = self.pulse_lut
-                        [(((0.45 + 0.55 * fade_bottom).clamp(0.0, 1.0) * p_max as f64) as usize).min(p_max)];
+                    let d_fg = self.pulse_lut[(((0.45 + 0.55 * fade_bottom).clamp(0.0, 1.0)
+                        * p_max as f64) as usize)
+                        .min(p_max)];
                     surf.set_glyph(
                         drop_x,
                         head_iy,

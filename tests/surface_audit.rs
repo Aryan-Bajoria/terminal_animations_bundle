@@ -113,8 +113,14 @@ fn ratatui_studio_renders_cleanly_at_80x24_and_120x40() {
         terminal.draw(|f| state.render_studio(f)).unwrap();
         let buf = terminal.backend().buffer().clone();
         let text: String = buf.content().iter().map(|c| c.symbol()).collect();
-        assert!(text.contains("Studio Test"), "missing studio header at {w}x{h}");
-        assert!(text.contains("Live Preview"), "missing live preview pane at {w}x{h}");
+        assert!(
+            text.contains("Studio Test"),
+            "missing studio header at {w}x{h}"
+        );
+        assert!(
+            text.contains("Live Preview"),
+            "missing live preview pane at {w}x{h}"
+        );
 
         // Help modal
         state.show_help = true;
@@ -126,7 +132,10 @@ fn ratatui_studio_renders_cleanly_at_80x24_and_120x40() {
             .iter()
             .map(|c| c.symbol())
             .collect();
-        assert!(help_text.contains("Shortcuts"), "missing help modal at {w}x{h}");
+        assert!(
+            help_text.contains("Shortcuts"),
+            "missing help modal at {w}x{h}"
+        );
         state.show_help = false;
 
         // Tab filtering & search

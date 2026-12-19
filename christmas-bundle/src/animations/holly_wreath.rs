@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::f64::consts::{PI, TAU};
 
 use anim_core::{
-    build_oklab_lut, hash2d, lerp_rgb, value_noise2d, AirflowOpts, AnimError,
-    Animation, AnimationMeta, Rgb, Surface, BAYER4, SHADE_BLOCKS, SPARKLE_GLYPHS,
+    build_oklab_lut, hash2d, lerp_rgb, value_noise2d, AirflowOpts, AnimError, Animation,
+    AnimationMeta, Rgb, Surface, BAYER4, SHADE_BLOCKS, SPARKLE_GLYPHS,
 };
 
 pub const META: AnimationMeta = AnimationMeta {
@@ -34,14 +34,24 @@ struct PaletteSpec {
 fn palette_spec(palette: &str) -> PaletteSpec {
     match palette {
         "winterberry" => PaletteSpec {
-            pine: &[(14, 44, 52), (28, 114, 118), (82, 182, 174), (204, 246, 244)],
+            pine: &[
+                (14, 44, 52),
+                (28, 114, 118),
+                (82, 182, 174),
+                (204, 246, 244),
+            ],
             berry: &[(86, 14, 54), (190, 32, 96), (246, 86, 142), (255, 214, 236)],
             light: &[(164, 196, 232), (218, 238, 255), (252, 254, 255)],
             snow: &[(148, 212, 252), (240, 250, 255)],
         },
         "gilded" => PaletteSpec {
             pine: &[(24, 46, 18), (56, 104, 36), (126, 158, 60), (216, 214, 134)],
-            berry: &[(102, 42, 14), (176, 48, 30), (238, 146, 44), (255, 238, 182)],
+            berry: &[
+                (102, 42, 14),
+                (176, 48, 30),
+                (238, 146, 44),
+                (255, 238, 182),
+            ],
             light: &[(194, 128, 26), (255, 212, 70), (255, 250, 222)],
             snow: &[(228, 192, 108), (255, 246, 214)],
         },
@@ -398,7 +408,8 @@ fn build_scene_cache(cols_u: usize, rows_u: usize) -> SceneCache {
         if occupied.contains(&(sx, sy)) {
             continue;
         }
-        let near_pine = (-1..=1).any(|ox| (-1..=1).any(|oy| pine_lookup.contains_key(&(sx + ox, sy + oy))));
+        let near_pine =
+            (-1..=1).any(|ox| (-1..=1).any(|oy| pine_lookup.contains_key(&(sx + ox, sy + oy))));
         if near_pine {
             continue;
         }
@@ -515,8 +526,7 @@ impl HollyWreath {
                 }
                 let tx = ax / loop_rx;
                 let flutter = 0.08 * (t * 2.2 + if lx > 0.0 { 0.6 } else { -0.6 }).sin();
-                let half_h =
-                    loop_ry * (0.42 + 0.58 * (tx * PI * 0.88).sin()) * (1.0 + flutter);
+                let half_h = loop_ry * (0.42 + 0.58 * (tx * PI * 0.88).sin()) * (1.0 + flutter);
                 let ay = ly.abs();
                 if ay > half_h {
                     continue;
@@ -527,7 +537,11 @@ impl HollyWreath {
                     surf.set_glyph(x, y, ch, Some(self.velvet_hi), 1);
                 } else if ay > half_h - 0.50 {
                     let ch = if (lx > 0.0 && ly < 0.0) || (lx < 0.0 && ly > 0.0) {
-                        if tx > 0.42 { '\\' } else { '/' }
+                        if tx > 0.42 {
+                            '\\'
+                        } else {
+                            '/'
+                        }
                     } else if tx > 0.42 {
                         '/'
                     } else {
@@ -594,8 +608,7 @@ impl HollyWreath {
                 let wave = (ty as f64 * k_wave - t * w_wave + phase_off).sin();
                 let slope = (ty as f64 * k_wave - t * w_wave + phase_off).cos();
                 let amp = 0.42 + 0.62 * p;
-                let center_x =
-                    bx + side * (1.25 + p * loop_rx * 0.78) + wave * amp * 1.35;
+                let center_x = bx + side * (1.25 + p * loop_rx * 0.78) + wave * amp * 1.35;
                 let cx_i = center_x.round() as i32;
                 let edge_ch = if slope > 0.3 {
                     '\\'
@@ -682,7 +695,8 @@ impl Animation for HollyWreath {
         let snow_col_mod = (cols - 2).max(1);
         for m in &scene.snow_motes {
             let sy = (1.0 + (m.sy0 + t * m.vy).rem_euclid(snow_row_mod)) as i32;
-            let mut sx = ((m.sx0 + (t * 1.15 + m.phase).sin() * 1.6).round() as i32).rem_euclid(snow_col_mod);
+            let mut sx = ((m.sx0 + (t * 1.15 + m.phase).sin() * 1.6).round() as i32)
+                .rem_euclid(snow_col_mod);
             if sx <= 0 {
                 sx = 1;
             }
@@ -700,8 +714,8 @@ impl Animation for HollyWreath {
             if tw < 0.16 {
                 continue;
             }
-            let sp_idx = ((tw * (SPARKLE_GLYPHS.len() as f64 - 0.1)) as usize)
-                .min(SPARKLE_GLYPHS.len() - 1);
+            let sp_idx =
+                ((tw * (SPARKLE_GLYPHS.len() as f64 - 0.1)) as usize).min(SPARKLE_GLYPHS.len() - 1);
             let s_attrs = if tw > 0.78 {
                 1
             } else if tw < 0.42 {
@@ -807,7 +821,8 @@ impl Animation for HollyWreath {
             } else {
                 ('+', 2)
             };
-            let fg = self.light_lut[((glow.clamp(0.0, 1.0) * light_max as f64) as usize).min(light_max)];
+            let fg =
+                self.light_lut[((glow.clamp(0.0, 1.0) * light_max as f64) as usize).min(light_max)];
             surf.set_glyph(lx, ly, ch, Some(fg), attrs);
         }
 

@@ -334,8 +334,10 @@ pub enum LoopExit {
 }
 
 pub fn is_quit_key(key: KeyEvent) -> bool {
-    matches!(key.code, KeyCode::Char('q') | KeyCode::Char('Q') | KeyCode::Esc)
-        || (key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
+    matches!(
+        key.code,
+        KeyCode::Char('q') | KeyCode::Char('Q') | KeyCode::Esc
+    ) || (key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
 }
 
 pub fn run_fullscreen_animation(
@@ -403,7 +405,9 @@ pub fn run_fullscreen_animation(
             while event::poll(Duration::ZERO)? {
                 match event::read()? {
                     Event::Key(key) if key.kind != KeyEventKind::Release => {
-                        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+                        if key.code == KeyCode::Char('c')
+                            && key.modifiers.contains(KeyModifiers::CONTROL)
+                        {
                             return Ok(LoopExit::Quit);
                         }
                         if shuffle_mode {
@@ -440,6 +444,7 @@ pub fn run_fullscreen_animation(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn run_shuffle_session(
     session: &mut TerminalSession,
     entries: &[crate::animation::AnimationMeta],

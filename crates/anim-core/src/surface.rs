@@ -118,9 +118,22 @@ impl Surface {
     }
 
     #[inline]
-    pub fn set_cell(&mut self, x: i32, y: i32, glyph: char, fg: Option<Rgb>, bg: Option<Rgb>, attrs: u8) {
+    pub fn set_cell(
+        &mut self,
+        x: i32,
+        y: i32,
+        glyph: char,
+        fg: Option<Rgb>,
+        bg: Option<Rgb>,
+        attrs: u8,
+    ) {
         if x >= 0 && y >= 0 && (x as usize) < self.cols && (y as usize) < self.rows {
-            self.cells[y as usize * self.cols + x as usize] = AnimCell { glyph, fg, bg, attrs };
+            self.cells[y as usize * self.cols + x as usize] = AnimCell {
+                glyph,
+                fg,
+                bg,
+                attrs,
+            };
         }
     }
 
@@ -137,11 +150,27 @@ impl Surface {
     }
 
     #[inline]
-    pub fn set_glyph_bg(&mut self, x: i32, y: i32, glyph: char, fg: Option<Rgb>, attrs: u8, bg: Option<Rgb>) {
+    pub fn set_glyph_bg(
+        &mut self,
+        x: i32,
+        y: i32,
+        glyph: char,
+        fg: Option<Rgb>,
+        attrs: u8,
+        bg: Option<Rgb>,
+    ) {
         self.set_cell(x, y, glyph, fg, bg, attrs);
     }
 
-    pub fn draw_text(&mut self, x: i32, y: i32, text: &str, fg: Option<Rgb>, bg: Option<Rgb>, attrs: u8) {
+    pub fn draw_text(
+        &mut self,
+        x: i32,
+        y: i32,
+        text: &str,
+        fg: Option<Rgb>,
+        bg: Option<Rgb>,
+        attrs: u8,
+    ) {
         if y < 0 || (y as usize) >= self.rows {
             return;
         }
@@ -160,6 +189,7 @@ impl Surface {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_box(
         &mut self,
         x: i32,
@@ -197,6 +227,7 @@ impl Surface {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_line(
         &mut self,
         x0: i32,
@@ -302,7 +333,8 @@ impl Widget for SurfaceWidget<'_> {
         let mut sym_buf = [0u8; 4];
 
         for row in 0..h {
-            let row_slice = &self.surface.cells[row * self.surface.cols..row * self.surface.cols + w];
+            let row_slice =
+                &self.surface.cells[row * self.surface.cols..row * self.surface.cols + w];
             let py = area.y + row as u16;
             for (col, ac) in row_slice.iter().enumerate() {
                 let px = area.x + col as u16;

@@ -1,6 +1,6 @@
 use anim_core::{
-    add_rgb, build_oklab_lut, hash2d, lerp_rgb, scale_rgb,
-    smoothstep, AirflowOpts, AnimError, Animation, AnimationMeta, BoxStyle, Rgb, Surface,
+    add_rgb, build_oklab_lut, hash2d, lerp_rgb, scale_rgb, smoothstep, AirflowOpts, AnimError,
+    Animation, AnimationMeta, BoxStyle, Rgb, Surface,
 };
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::{PI, TAU};
@@ -69,7 +69,12 @@ const CLASSIC_SPEC: PaletteSpec = PaletteSpec {
 };
 
 const FROST_SPEC: PaletteSpec = PaletteSpec {
-    pine_stops: &[(14, 42, 68), (28, 108, 146), (92, 196, 226), (204, 246, 255)],
+    pine_stops: &[
+        (14, 42, 68),
+        (28, 108, 146),
+        (92, 196, 226),
+        (204, 246, 255),
+    ],
     star_core: (246, 252, 255),
     star_ray: (126, 232, 255),
     star_halo: (132, 154, 238),
@@ -285,8 +290,7 @@ fn build_scene_cache(
         let tier_u = tier_pos - tier_idx as f64;
 
         let cone_w = 1.1 + (max_hw as f64 - 1.1) * v.powf(0.88);
-        let mut flare =
-            0.66 + 0.40 * ((tier_u * 1.08).min(1.0) * (PI * 0.62)).sin();
+        let mut flare = 0.66 + 0.40 * ((tier_u * 1.08).min(1.0) * (PI * 0.62)).sin();
         if tier_idx == 0 {
             flare = 0.58 + 0.44 * tier_u;
         }
@@ -357,9 +361,17 @@ fn build_scene_cache(
                 let g = if h < 0.26 {
                     '▒'
                 } else if dx < 0 {
-                    if h2 > 0.45 { '/' } else { '^' }
+                    if h2 > 0.45 {
+                        '/'
+                    } else {
+                        '^'
+                    }
                 } else if dx > 0 {
-                    if h2 > 0.45 { '\\' } else { '^' }
+                    if h2 > 0.45 {
+                        '\\'
+                    } else {
+                        '^'
+                    }
                 } else if h2 > 0.5 {
                     '^'
                 } else {
@@ -372,9 +384,17 @@ fn build_scene_cache(
                 } else if h < 0.34 {
                     '~'
                 } else if dx < 0 {
-                    if h2 > 0.35 { '/' } else { '^' }
+                    if h2 > 0.35 {
+                        '/'
+                    } else {
+                        '^'
+                    }
                 } else if dx > 0 {
-                    if h2 > 0.35 { '\\' } else { '^' }
+                    if h2 > 0.35 {
+                        '\\'
+                    } else {
+                        '^'
+                    }
                 } else {
                     '^'
                 };
@@ -496,7 +516,10 @@ fn build_scene_cache(
         let idx = detailed_decor.len();
         let kind = decor_kinds[idx % decor_kinds.len()];
         let mut halo = Vec::new();
-        if matches!(kind, DecorKind::Candle | DecorKind::Bauble | DecorKind::Bell) {
+        if matches!(
+            kind,
+            DecorKind::Candle | DecorKind::Bauble | DecorKind::Bell
+        ) {
             for oy in -2..2 {
                 for ox in -3..4 {
                     if ox == 0 && oy == 0 {
@@ -539,7 +562,12 @@ fn build_scene_cache(
             for side in [-1, 1] {
                 let ix = cx + side * hw;
                 let iy = y + 1;
-                if 1 <= ix && ix < cols - 1 && 1 <= iy && iy < tree_bot && !needle_lookup.contains(&(ix, iy)) {
+                if 1 <= ix
+                    && ix < cols - 1
+                    && 1 <= iy
+                    && iy < tree_bot
+                    && !needle_lookup.contains(&(ix, iy))
+                {
                     let drop_len = if tree_h >= 18
                         && y.rem_euclid(2) == 0
                         && !needle_lookup.contains(&(ix, iy + 1))
@@ -603,7 +631,7 @@ fn build_scene_cache(
         placed.push((x, y));
 
         if lights.len() < target_lights
-            && (placed.len() % 4 != 0 || ornaments.len() >= target_ornaments)
+            && (!placed.len().is_multiple_of(4) || ornaments.len() >= target_ornaments)
         {
             let mut halo = Vec::new();
             for oy in -1..2 {
@@ -909,7 +937,13 @@ fn draw_detailed_decor(surf: &mut Surface, d: &DetailedDecor, spec: &PaletteSpec
             let clapper_dx = [-1, 0, 1, 0][step];
             surf.set_glyph(x, y - 1, '∩', Some(gold), 1);
             surf.set_glyph(x - 1, y, '/', Some(gold), 0);
-            surf.set_glyph(x, y, '▓', Some(lerp_rgb(gold, core, 0.35 + 0.45 * pulse)), 1);
+            surf.set_glyph(
+                x,
+                y,
+                '▓',
+                Some(lerp_rgb(gold, core, 0.35 + 0.45 * pulse)),
+                1,
+            );
             surf.set_glyph(x + 1, y, '\\', Some(gold), 0);
             surf.set_glyph(x + clapper_dx, y + 1, 'o', Some(core), 1);
         }
@@ -941,7 +975,7 @@ fn draw_gift(surf: &mut Surface, gift: &GiftBox, spec: &PaletteSpec, t: f64) {
     let bow_attrs = if ribbon_shimmer > 0.4 { 1 } else { 0 };
     let glint = (t * 3.5 + gift.phase) as i32 & 3;
 
-    if y - 1 >= 0 {
+    if y > 0 {
         surf.set_glyph(mid_x - 1, y - 1, '╭', Some(ribbon_fg), bow_attrs);
         surf.set_glyph(
             mid_x,
@@ -1113,7 +1147,8 @@ impl Animation for ChristmasTreeAnim {
 
         // Layer 3: Multi-tiered pine foliage with subtle wind shimmer on outer tips
         self.halo_glow.fill(None);
-        let mut active_lights: Vec<(&FairyLight, f64, Rgb)> = Vec::with_capacity(cache.lights.len());
+        let mut active_lights: Vec<(&FairyLight, f64, Rgb)> =
+            Vec::with_capacity(cache.lights.len());
         for lt in &cache.lights {
             let tw = 0.5 + 0.5 * (t * lt.freq + lt.phase).sin();
             let chase = 0.5 + 0.5 * (lt.y as f64 * 0.45 - t * 3.1 + lt.x as f64 * 0.12).sin();
@@ -1252,7 +1287,11 @@ impl Animation for ChristmasTreeAnim {
         for (lt, power, base_c) in active_lights {
             let (ch, fg, attrs) = if power > 0.76 {
                 (
-                    if ((lt.x + lt.y) & 1) == 0 { '✦' } else { '●' },
+                    if ((lt.x + lt.y) & 1) == 0 {
+                        '✦'
+                    } else {
+                        '●'
+                    },
                     lerp_rgb(base_c, (255, 252, 236), 0.45),
                     1,
                 )

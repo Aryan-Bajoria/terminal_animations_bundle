@@ -1,10 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 
-use anim_core::{
-    build_oklab_lut, AirflowOpts, AnimError, Animation, AnimationMeta, Rgb,
-    Surface,
-};
+use anim_core::{build_oklab_lut, AirflowOpts, AnimError, Animation, AnimationMeta, Rgb, Surface};
 
 pub const META: AnimationMeta = AnimationMeta {
     slug: "circuit",
@@ -37,25 +34,70 @@ fn palette_spec(palette: &str) -> PaletteSpec {
             trace: [(74, 34, 10), (164, 82, 20), (242, 164, 48), (255, 238, 192)],
             bit1: [(98, 32, 14), (222, 92, 32), (255, 202, 78), (255, 248, 224)],
             bit0: [(64, 34, 14), (126, 72, 28), (192, 128, 56), (232, 186, 124)],
-            clock: [(88, 52, 12), (206, 134, 34), (255, 224, 108), (255, 250, 228)],
+            clock: [
+                (88, 52, 12),
+                (206, 134, 34),
+                (255, 224, 108),
+                (255, 250, 228),
+            ],
             ic: [(92, 54, 24), (186, 132, 68), (252, 222, 168)],
-            alu: [(108, 46, 14), (218, 118, 34), (255, 206, 84), (255, 250, 228)],
+            alu: [
+                (108, 46, 14),
+                (218, 118, 34),
+                (255, 206, 84),
+                (255, 250, 228),
+            ],
         },
         "cyber" => PaletteSpec {
-            trace: [(20, 52, 92), (32, 136, 196), (102, 228, 252), (236, 252, 255)],
-            bit1: [(54, 36, 112), (144, 84, 236), (122, 246, 255), (246, 252, 255)],
+            trace: [
+                (20, 52, 92),
+                (32, 136, 196),
+                (102, 228, 252),
+                (236, 252, 255),
+            ],
+            bit1: [
+                (54, 36, 112),
+                (144, 84, 236),
+                (122, 246, 255),
+                (246, 252, 255),
+            ],
             bit0: [(24, 48, 86), (44, 96, 156), (92, 166, 224), (176, 224, 252)],
-            clock: [(24, 78, 104), (48, 188, 206), (152, 248, 255), (242, 254, 255)],
+            clock: [
+                (24, 78, 104),
+                (48, 188, 206),
+                (152, 248, 255),
+                (242, 254, 255),
+            ],
             ic: [(42, 68, 108), (116, 168, 214), (222, 242, 255)],
-            alu: [(38, 62, 126), (96, 148, 242), (138, 244, 255), (248, 254, 255)],
+            alu: [
+                (38, 62, 126),
+                (96, 148, 242),
+                (138, 244, 255),
+                (248, 254, 255),
+            ],
         },
         _ => PaletteSpec {
             trace: [(18, 66, 40), (32, 138, 82), (96, 232, 152), (232, 255, 240)],
-            bit1: [(72, 62, 18), (196, 168, 42), (250, 236, 112), (255, 252, 224)],
+            bit1: [
+                (72, 62, 18),
+                (196, 168, 42),
+                (250, 236, 112),
+                (255, 252, 224),
+            ],
             bit0: [(18, 56, 44), (36, 112, 86), (86, 182, 144), (168, 228, 202)],
-            clock: [(22, 86, 68), (52, 198, 152), (144, 248, 212), (240, 255, 248)],
+            clock: [
+                (22, 86, 68),
+                (52, 198, 152),
+                (144, 248, 212),
+                (240, 255, 248),
+            ],
             ic: [(40, 78, 64), (108, 170, 146), (210, 240, 226)],
-            alu: [(44, 96, 78), (92, 206, 158), (248, 232, 128), (255, 252, 232)],
+            alu: [
+                (44, 96, 78),
+                (92, 206, 158),
+                (248, 232, 128),
+                (255, 252, 232),
+            ],
         },
     }
 }
@@ -484,7 +526,12 @@ fn glyphs_for_path(
             let dx0 = pts[n - 1].0 - pts[n - 2].0;
             let dy0 = pts[n - 1].1 - pts[n - 2].1;
             if let Some(dp) = dst_pin {
-                out.push(step_glyph(dx0, dy0, dp.0 - pts[n - 1].0, dp.1 - pts[n - 1].1));
+                out.push(step_glyph(
+                    dx0,
+                    dy0,
+                    dp.0 - pts[n - 1].0,
+                    dp.1 - pts[n - 1].1,
+                ));
             } else if dx0 != 0 && dy0 != 0 {
                 out.push(if dx0 * dy0 > 0 { '\\' } else { '/' });
             } else {
@@ -502,11 +549,7 @@ fn glyphs_for_path(
     out
 }
 
-fn add_box_frame(
-    cells: &mut Vec<StaticCell>,
-    b: &BoxSpec,
-    pin_map: &HashMap<(i32, i32), char>,
-) {
+fn add_box_frame(cells: &mut Vec<StaticCell>, b: &BoxSpec, pin_map: &HashMap<(i32, i32), char>) {
     let x0 = b.x;
     let y0 = b.y;
     let x1 = x0 + b.w - 1;
@@ -522,10 +565,34 @@ fn add_box_frame(
         RoleColor::CoreLabel
     };
 
-    cells.push(StaticCell { x: x0, y: y0, glyph: '┌', role: frame_role, attrs: 0 });
-    cells.push(StaticCell { x: x1, y: y0, glyph: '┐', role: frame_role, attrs: 0 });
-    cells.push(StaticCell { x: x0, y: y1, glyph: '└', role: frame_role, attrs: 0 });
-    cells.push(StaticCell { x: x1, y: y1, glyph: '┘', role: frame_role, attrs: 0 });
+    cells.push(StaticCell {
+        x: x0,
+        y: y0,
+        glyph: '┌',
+        role: frame_role,
+        attrs: 0,
+    });
+    cells.push(StaticCell {
+        x: x1,
+        y: y0,
+        glyph: '┐',
+        role: frame_role,
+        attrs: 0,
+    });
+    cells.push(StaticCell {
+        x: x0,
+        y: y1,
+        glyph: '└',
+        role: frame_role,
+        attrs: 0,
+    });
+    cells.push(StaticCell {
+        x: x1,
+        y: y1,
+        glyph: '┘',
+        role: frame_role,
+        attrs: 0,
+    });
 
     let padded = format!(" {} ", b.name);
     let label_chars: Vec<char> = if (padded.chars().count() as i32) > b.w - 2 {
@@ -537,7 +604,13 @@ fn add_box_frame(
 
     for cx in (x0 + 1)..x1 {
         if let Some(&pg) = pin_map.get(&(cx, y0)) {
-            cells.push(StaticCell { x: cx, y: y0, glyph: pg, role: RoleColor::IcPin, attrs: 0 });
+            cells.push(StaticCell {
+                x: cx,
+                y: y0,
+                glyph: pg,
+                role: RoleColor::IcPin,
+                attrs: 0,
+            });
         } else if cx >= lx && cx < lx + label_chars.len() as i32 {
             cells.push(StaticCell {
                 x: cx,
@@ -547,25 +620,67 @@ fn add_box_frame(
                 attrs: 1,
             });
         } else {
-            cells.push(StaticCell { x: cx, y: y0, glyph: '─', role: frame_role, attrs: 0 });
+            cells.push(StaticCell {
+                x: cx,
+                y: y0,
+                glyph: '─',
+                role: frame_role,
+                attrs: 0,
+            });
         }
         if let Some(&bg) = pin_map.get(&(cx, y1)) {
-            cells.push(StaticCell { x: cx, y: y1, glyph: bg, role: RoleColor::IcPin, attrs: 0 });
+            cells.push(StaticCell {
+                x: cx,
+                y: y1,
+                glyph: bg,
+                role: RoleColor::IcPin,
+                attrs: 0,
+            });
         } else {
-            cells.push(StaticCell { x: cx, y: y1, glyph: '─', role: frame_role, attrs: 0 });
+            cells.push(StaticCell {
+                x: cx,
+                y: y1,
+                glyph: '─',
+                role: frame_role,
+                attrs: 0,
+            });
         }
     }
 
     for cy in (y0 + 1)..y1 {
         if let Some(&lg) = pin_map.get(&(x0, cy)) {
-            cells.push(StaticCell { x: x0, y: cy, glyph: lg, role: RoleColor::IcPin, attrs: 0 });
+            cells.push(StaticCell {
+                x: x0,
+                y: cy,
+                glyph: lg,
+                role: RoleColor::IcPin,
+                attrs: 0,
+            });
         } else {
-            cells.push(StaticCell { x: x0, y: cy, glyph: '│', role: frame_role, attrs: 0 });
+            cells.push(StaticCell {
+                x: x0,
+                y: cy,
+                glyph: '│',
+                role: frame_role,
+                attrs: 0,
+            });
         }
         if let Some(&rg) = pin_map.get(&(x1, cy)) {
-            cells.push(StaticCell { x: x1, y: cy, glyph: rg, role: RoleColor::IcPin, attrs: 0 });
+            cells.push(StaticCell {
+                x: x1,
+                y: cy,
+                glyph: rg,
+                role: RoleColor::IcPin,
+                attrs: 0,
+            });
         } else {
-            cells.push(StaticCell { x: x1, y: cy, glyph: '│', role: frame_role, attrs: 0 });
+            cells.push(StaticCell {
+                x: x1,
+                y: cy,
+                glyph: '│',
+                role: frame_role,
+                attrs: 0,
+            });
         }
     }
 }
@@ -575,12 +690,24 @@ fn add_exec_wedge(cells: &mut Vec<StaticCell>, ax: i32, ay: i32, aw: i32, ah: i3
     let x1 = ax + aw - 1;
     let y1 = ay + ah - 1;
     let taper = (ah / 4).max(2);
-    let notch_d = (aw / 6).min(3).max(2);
+    let notch_d = (aw / 6).clamp(2, 3);
     let flat_top_end = x1 - taper;
 
-    cells.push(StaticCell { x: ax, y: ay, glyph: '┌', role: RoleColor::AluFrame, attrs: 1 });
+    cells.push(StaticCell {
+        x: ax,
+        y: ay,
+        glyph: '┌',
+        role: RoleColor::AluFrame,
+        attrs: 1,
+    });
     for cx in (ax + 1)..=flat_top_end {
-        cells.push(StaticCell { x: cx, y: ay, glyph: '─', role: RoleColor::AluFrame, attrs: 1 });
+        cells.push(StaticCell {
+            x: cx,
+            y: ay,
+            glyph: '─',
+            role: RoleColor::AluFrame,
+            attrs: 1,
+        });
     }
     for step in 1..taper {
         cells.push(StaticCell {
@@ -591,11 +718,29 @@ fn add_exec_wedge(cells: &mut Vec<StaticCell>, ax: i32, ay: i32, aw: i32, ah: i3
             attrs: 1,
         });
     }
-    cells.push(StaticCell { x: x1, y: ay + taper, glyph: '┐', role: RoleColor::AluFrame, attrs: 1 });
+    cells.push(StaticCell {
+        x: x1,
+        y: ay + taper,
+        glyph: '┐',
+        role: RoleColor::AluFrame,
+        attrs: 1,
+    });
 
-    cells.push(StaticCell { x: ax, y: y1, glyph: '└', role: RoleColor::AluFrame, attrs: 1 });
+    cells.push(StaticCell {
+        x: ax,
+        y: y1,
+        glyph: '└',
+        role: RoleColor::AluFrame,
+        attrs: 1,
+    });
     for cx in (ax + 1)..=flat_top_end {
-        cells.push(StaticCell { x: cx, y: y1, glyph: '─', role: RoleColor::AluFrame, attrs: 1 });
+        cells.push(StaticCell {
+            x: cx,
+            y: y1,
+            glyph: '─',
+            role: RoleColor::AluFrame,
+            attrs: 1,
+        });
     }
     for step in 1..taper {
         cells.push(StaticCell {
@@ -606,33 +751,117 @@ fn add_exec_wedge(cells: &mut Vec<StaticCell>, ax: i32, ay: i32, aw: i32, ah: i3
             attrs: 1,
         });
     }
-    cells.push(StaticCell { x: x1, y: y1 - taper, glyph: '┘', role: RoleColor::AluFrame, attrs: 1 });
+    cells.push(StaticCell {
+        x: x1,
+        y: y1 - taper,
+        glyph: '┘',
+        role: RoleColor::AluFrame,
+        attrs: 1,
+    });
 
     for cy in (ay + taper + 1)..(y1 - taper) {
-        cells.push(StaticCell { x: x1, y: cy, glyph: '│', role: RoleColor::AluFrame, attrs: 1 });
+        cells.push(StaticCell {
+            x: x1,
+            y: cy,
+            glyph: '│',
+            role: RoleColor::AluFrame,
+            attrs: 1,
+        });
     }
 
     let notch_top = if ah >= 11 { mid_y - 2 } else { mid_y - 1 };
     let notch_bot = if ah >= 11 { mid_y + 2 } else { mid_y + 1 };
     for cy in (ay + 1)..notch_top {
-        cells.push(StaticCell { x: ax, y: cy, glyph: '│', role: RoleColor::AluFrame, attrs: 1 });
+        cells.push(StaticCell {
+            x: ax,
+            y: cy,
+            glyph: '│',
+            role: RoleColor::AluFrame,
+            attrs: 1,
+        });
     }
     for cy in (notch_bot + 1)..y1 {
-        cells.push(StaticCell { x: ax, y: cy, glyph: '│', role: RoleColor::AluFrame, attrs: 1 });
+        cells.push(StaticCell {
+            x: ax,
+            y: cy,
+            glyph: '│',
+            role: RoleColor::AluFrame,
+            attrs: 1,
+        });
     }
 
     if ah >= 11 {
-        cells.push(StaticCell { x: ax, y: notch_top, glyph: '└', role: RoleColor::AluFrame, attrs: 1 });
-        cells.push(StaticCell { x: ax + 1, y: notch_top, glyph: '╲', role: RoleColor::AluFrame, attrs: 1 });
-        cells.push(StaticCell { x: ax + 2, y: mid_y - 1, glyph: '╲', role: RoleColor::AluFrame, attrs: 1 });
-        cells.push(StaticCell { x: ax + notch_d.min(3), y: mid_y, glyph: '>', role: RoleColor::AluFrame, attrs: 1 });
-        cells.push(StaticCell { x: ax + 2, y: mid_y + 1, glyph: '╱', role: RoleColor::AluFrame, attrs: 1 });
-        cells.push(StaticCell { x: ax + 1, y: notch_bot, glyph: '╱', role: RoleColor::AluFrame, attrs: 1 });
-        cells.push(StaticCell { x: ax, y: notch_bot, glyph: '┌', role: RoleColor::AluFrame, attrs: 1 });
+        cells.push(StaticCell {
+            x: ax,
+            y: notch_top,
+            glyph: '└',
+            role: RoleColor::AluFrame,
+            attrs: 1,
+        });
+        cells.push(StaticCell {
+            x: ax + 1,
+            y: notch_top,
+            glyph: '╲',
+            role: RoleColor::AluFrame,
+            attrs: 1,
+        });
+        cells.push(StaticCell {
+            x: ax + 2,
+            y: mid_y - 1,
+            glyph: '╲',
+            role: RoleColor::AluFrame,
+            attrs: 1,
+        });
+        cells.push(StaticCell {
+            x: ax + notch_d.min(3),
+            y: mid_y,
+            glyph: '>',
+            role: RoleColor::AluFrame,
+            attrs: 1,
+        });
+        cells.push(StaticCell {
+            x: ax + 2,
+            y: mid_y + 1,
+            glyph: '╱',
+            role: RoleColor::AluFrame,
+            attrs: 1,
+        });
+        cells.push(StaticCell {
+            x: ax + 1,
+            y: notch_bot,
+            glyph: '╱',
+            role: RoleColor::AluFrame,
+            attrs: 1,
+        });
+        cells.push(StaticCell {
+            x: ax,
+            y: notch_bot,
+            glyph: '┌',
+            role: RoleColor::AluFrame,
+            attrs: 1,
+        });
     } else {
-        cells.push(StaticCell { x: ax, y: notch_top, glyph: '╲', role: RoleColor::AluFrame, attrs: 1 });
-        cells.push(StaticCell { x: ax + 1, y: mid_y, glyph: '>', role: RoleColor::AluFrame, attrs: 1 });
-        cells.push(StaticCell { x: ax, y: notch_bot, glyph: '╱', role: RoleColor::AluFrame, attrs: 1 });
+        cells.push(StaticCell {
+            x: ax,
+            y: notch_top,
+            glyph: '╲',
+            role: RoleColor::AluFrame,
+            attrs: 1,
+        });
+        cells.push(StaticCell {
+            x: ax + 1,
+            y: mid_y,
+            glyph: '>',
+            role: RoleColor::AluFrame,
+            attrs: 1,
+        });
+        cells.push(StaticCell {
+            x: ax,
+            y: notch_bot,
+            glyph: '╱',
+            role: RoleColor::AluFrame,
+            attrs: 1,
+        });
     }
 
     let alu_tag = " EXEC·ALU ";
@@ -693,7 +922,14 @@ fn add_silkscreen_text(
     }
 }
 
-fn bundle_diag(x_left: i32, x_right: i32, dy_abs: i32, lane: i32, n_lanes: i32, rising: bool) -> i32 {
+fn bundle_diag(
+    x_left: i32,
+    x_right: i32,
+    dy_abs: i32,
+    lane: i32,
+    n_lanes: i32,
+    rising: bool,
+) -> i32 {
     let center = (x_left + x_right) / 2 - dy_abs / 2;
     if rising {
         center - (n_lanes - 1) + lane * 2
@@ -780,10 +1016,38 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
         let pw = if cols_i >= 108 { 16 } else { 15 };
         let rx = cols_i - 2 - pw;
 
-        let clk = BoxSpec { name: "CLK", x: lx, y: 4, w: pw, h: 9, role: BoxRole::Periph };
-        let io_b = BoxSpec { name: "I/O", x: lx, y: rows_i - 13, w: pw, h: 9, role: BoxRole::Periph };
-        let alu_ext = BoxSpec { name: "ALU", x: rx, y: 4, w: pw, h: 9, role: BoxRole::Periph };
-        let mem_ext = BoxSpec { name: "MEM", x: rx, y: rows_i - 13, w: pw, h: 9, role: BoxRole::Periph };
+        let clk = BoxSpec {
+            name: "CLK",
+            x: lx,
+            y: 4,
+            w: pw,
+            h: 9,
+            role: BoxRole::Periph,
+        };
+        let io_b = BoxSpec {
+            name: "I/O",
+            x: lx,
+            y: rows_i - 13,
+            w: pw,
+            h: 9,
+            role: BoxRole::Periph,
+        };
+        let alu_ext = BoxSpec {
+            name: "ALU",
+            x: rx,
+            y: 4,
+            w: pw,
+            h: 9,
+            role: BoxRole::Periph,
+        };
+        let mem_ext = BoxSpec {
+            name: "MEM",
+            x: rx,
+            y: rows_i - 13,
+            w: pw,
+            h: 9,
+            role: BoxRole::Periph,
+        };
 
         let center_l = lx + pw + 6;
         let center_r = rx - 6;
@@ -791,10 +1055,38 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
         let cx0 = center_l + ((core_w - 60) / 2).max(0);
         let cy0 = ((rows_i - 23) / 2).max(5);
 
-        let pc_b = BoxSpec { name: "PC / FETCH", x: cx0, y: cy0, w: 17, h: 6, role: BoxRole::Core };
-        let dec_b = BoxSpec { name: "DECODE / CTRL", x: cx0 + 21, y: cy0, w: 22, h: 6, role: BoxRole::Core };
-        let pipe_b = BoxSpec { name: "PIPELINE", x: cx0 + 47, y: cy0, w: 13, h: 6, role: BoxRole::Core };
-        let reg_b = BoxSpec { name: "REG FILE", x: cx0, y: cy0 + 8, w: 21, h: 13, role: BoxRole::Core };
+        let pc_b = BoxSpec {
+            name: "PC / FETCH",
+            x: cx0,
+            y: cy0,
+            w: 17,
+            h: 6,
+            role: BoxRole::Core,
+        };
+        let dec_b = BoxSpec {
+            name: "DECODE / CTRL",
+            x: cx0 + 21,
+            y: cy0,
+            w: 22,
+            h: 6,
+            role: BoxRole::Core,
+        };
+        let pipe_b = BoxSpec {
+            name: "PIPELINE",
+            x: cx0 + 47,
+            y: cy0,
+            w: 13,
+            h: 6,
+            role: BoxRole::Core,
+        };
+        let reg_b = BoxSpec {
+            name: "REG FILE",
+            x: cx0,
+            y: cy0 + 8,
+            w: 21,
+            h: 13,
+            role: BoxRole::Core,
+        };
         alu_x = cx0 + 30;
         alu_y = cy0 + 8;
         alu_w = 22;
@@ -805,20 +1097,70 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
         let alu_tx = alu_ext.x + alu_ext.w - 3;
         let sp = add_pin(clk_tx, clk.y, PinDir::Up);
         let dp = add_pin(alu_tx, alu_ext.y, PinDir::Up);
-        let pts = route_ortho(&[(clk_tx, clk.y - 1), (clk_tx, 2), (alu_tx, 2), (alu_tx, alu_ext.y - 1)]);
-        push_trace(pts, &[0.28, 0.50, 0.72], "CLK", "ALU", Some(sp), Some(dp), "clk", 0, 38.0, 1.0, 0.15, 8.0, '─');
+        let pts = route_ortho(&[
+            (clk_tx, clk.y - 1),
+            (clk_tx, 2),
+            (alu_tx, 2),
+            (alu_tx, alu_ext.y - 1),
+        ]);
+        push_trace(
+            pts,
+            &[0.28, 0.50, 0.72],
+            "CLK",
+            "ALU",
+            Some(sp),
+            Some(dp),
+            "clk",
+            0,
+            38.0,
+            1.0,
+            0.15,
+            8.0,
+            '─',
+        );
 
         let clk_drop_x = clk.x + 2;
         let sp = add_pin(clk_drop_x, clk.y + clk.h - 1, PinDir::Down);
         let dp = add_pin(clk_drop_x, io_b.y, PinDir::Up);
         let pts = route_ortho(&[(clk_drop_x, clk.y + clk.h), (clk_drop_x, io_b.y - 1)]);
-        push_trace(pts, &[0.5], "CLK", "I/O", Some(sp), Some(dp), "clk", 1, 24.0, 1.0, 0.45, 5.5, '│');
+        push_trace(
+            pts,
+            &[0.5],
+            "CLK",
+            "I/O",
+            Some(sp),
+            Some(dp),
+            "clk",
+            1,
+            24.0,
+            1.0,
+            0.45,
+            5.5,
+            '│',
+        );
 
-        for (lane, vx) in [alu_ext.x + 2, alu_ext.x + alu_ext.w - 3].into_iter().enumerate() {
+        for (lane, vx) in [alu_ext.x + 2, alu_ext.x + alu_ext.w - 3]
+            .into_iter()
+            .enumerate()
+        {
             let sp = add_pin(vx, alu_ext.y + alu_ext.h - 1, PinDir::Down);
             let dp = add_pin(vx, mem_ext.y, PinDir::Up);
             let pts = route_ortho(&[(vx, alu_ext.y + alu_ext.h), (vx, mem_ext.y - 1)]);
-            push_trace(pts, &[0.5], "ALU", "MEM", Some(sp), Some(dp), "alu_mem", 3 - lane * 2, 22.0, 1.4, 0.30 + lane as f64 * 0.5, 5.0, '│');
+            push_trace(
+                pts,
+                &[0.5],
+                "ALU",
+                "MEM",
+                Some(sp),
+                Some(dp),
+                "alu_mem",
+                3 - lane * 2,
+                22.0,
+                1.4,
+                0.30 + lane as f64 * 0.5,
+                5.0,
+                '│',
+            );
         }
 
         let base_by = (io_b.y + io_b.h).max(mem_ext.y + mem_ext.h);
@@ -832,13 +1174,51 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
             if lane == 0 {
                 let sp = add_pin(ix, io_b.y + io_b.h - 1, PinDir::Down);
                 let dp = add_pin(mx, mem_ext.y + mem_ext.h - 1, PinDir::Down);
-                let pts = route_ortho(&[(ix, io_b.y + io_b.h), (ix, by), (mx, by), (mx, mem_ext.y + mem_ext.h)]);
-                push_trace(pts, &[0.30, 0.70], "I/O", "MEM", Some(sp), Some(dp), "dma", 3, 38.0, 1.8, 0.20, 8.0, '─');
+                let pts = route_ortho(&[
+                    (ix, io_b.y + io_b.h),
+                    (ix, by),
+                    (mx, by),
+                    (mx, mem_ext.y + mem_ext.h),
+                ]);
+                push_trace(
+                    pts,
+                    &[0.30, 0.70],
+                    "I/O",
+                    "MEM",
+                    Some(sp),
+                    Some(dp),
+                    "dma",
+                    3,
+                    38.0,
+                    1.8,
+                    0.20,
+                    8.0,
+                    '─',
+                );
             } else {
                 let sp = add_pin(mx, mem_ext.y + mem_ext.h - 1, PinDir::Down);
                 let dp = add_pin(ix, io_b.y + io_b.h - 1, PinDir::Down);
-                let pts = route_ortho(&[(mx, mem_ext.y + mem_ext.h), (mx, by), (ix, by), (ix, io_b.y + io_b.h)]);
-                push_trace(pts, &[0.50], "MEM", "I/O", Some(sp), Some(dp), "dma", 1, 36.0, 1.8, 0.95, 8.0, '─');
+                let pts = route_ortho(&[
+                    (mx, mem_ext.y + mem_ext.h),
+                    (mx, by),
+                    (ix, by),
+                    (ix, io_b.y + io_b.h),
+                ]);
+                push_trace(
+                    pts,
+                    &[0.50],
+                    "MEM",
+                    "I/O",
+                    Some(sp),
+                    Some(dp),
+                    "dma",
+                    1,
+                    36.0,
+                    1.8,
+                    0.95,
+                    8.0,
+                    '─',
+                );
             }
         }
 
@@ -851,7 +1231,21 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
             let dlx = bundle_diag(clk.x + clk.w, pc_b.x - 1, (dy - sy).abs(), lane, 2, false);
             let pts = route_chamfer_h(sp.0 + 1, sy, dp.0 - 1, dy, dlx);
             let vias: &'static [f64] = if lane == 0 { &[0.5] } else { &[] };
-            push_trace(pts, vias, "CLK", "PC", Some(sp), Some(dp), "clk", lane as usize, 26.0, 1.0, 0.10 + lane as f64 * 0.35, 5.0, '─');
+            push_trace(
+                pts,
+                vias,
+                "CLK",
+                "PC",
+                Some(sp),
+                Some(dp),
+                "clk",
+                lane as usize,
+                26.0,
+                1.0,
+                0.10 + lane as f64 * 0.35,
+                5.0,
+                '─',
+            );
         }
 
         for lane in 0..3 {
@@ -863,12 +1257,40 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
                 let dp = add_pin(reg_b.x, ry, PinDir::Left);
                 let pts = route_chamfer_h(sp.0 + 1, iy, dp.0 - 1, ry, dlx);
                 let vias: &'static [f64] = if lane == 0 { &[0.5] } else { &[] };
-                push_trace(pts, vias, "I/O", "REG", Some(sp), Some(dp), "io_ext", (3 - lane) as usize, 26.0, 1.6, 0.25 + lane as f64 * 0.30, 5.0, '─');
+                push_trace(
+                    pts,
+                    vias,
+                    "I/O",
+                    "REG",
+                    Some(sp),
+                    Some(dp),
+                    "io_ext",
+                    (3 - lane) as usize,
+                    26.0,
+                    1.6,
+                    0.25 + lane as f64 * 0.30,
+                    5.0,
+                    '─',
+                );
             } else {
                 let sp = add_pin(reg_b.x, ry, PinDir::Left);
                 let dp = add_pin(io_b.x + io_b.w - 1, iy, PinDir::Right);
                 let pts = route_chamfer_h(sp.0 - 1, ry, dp.0 + 1, iy, dlx);
-                push_trace(pts, &[], "REG", "I/O", Some(sp), Some(dp), "io_ext", 2, 26.0, 1.6, 0.80, 5.0, '─');
+                push_trace(
+                    pts,
+                    &[],
+                    "REG",
+                    "I/O",
+                    Some(sp),
+                    Some(dp),
+                    "io_ext",
+                    2,
+                    26.0,
+                    1.6,
+                    0.80,
+                    5.0,
+                    '─',
+                );
             }
         }
 
@@ -881,30 +1303,93 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
                 let dp = add_pin(alu_ext.x, ay, PinDir::Left);
                 let pts = route_chamfer_h(alu_x + alu_w, sy, dp.0 - 1, ay, dlx);
                 let vias: &'static [f64] = if lane == 0 { &[0.5] } else { &[] };
-                push_trace(pts, vias, "EXEC", "ALU", Some(sp), Some(dp), "alu_ext", (3 - lane) as usize, 28.0, 1.6, 0.0, 6.0, '─');
+                push_trace(
+                    pts,
+                    vias,
+                    "EXEC",
+                    "ALU",
+                    Some(sp),
+                    Some(dp),
+                    "alu_ext",
+                    (3 - lane) as usize,
+                    28.0,
+                    1.6,
+                    0.0,
+                    6.0,
+                    '─',
+                );
             } else {
                 let sp = add_pin(alu_ext.x, ay, PinDir::Left);
                 let dp = (alu_x + alu_w - 1, sy);
                 let pts = route_chamfer_h(sp.0 - 1, ay, alu_x + alu_w, sy, dlx);
-                push_trace(pts, &[], "ALU", "EXEC", Some(sp), Some(dp), "alu_ext", 2, 26.0, 1.6, 0.55, 5.5, '─');
+                push_trace(
+                    pts,
+                    &[],
+                    "ALU",
+                    "EXEC",
+                    Some(sp),
+                    Some(dp),
+                    "alu_ext",
+                    2,
+                    26.0,
+                    1.6,
+                    0.55,
+                    5.5,
+                    '─',
+                );
             }
         }
 
         for lane in 0..3 {
             let sy = alu_y + alu_h - 6 + lane;
             let my = mem_ext.y + 2 + lane;
-            let dlx = bundle_diag(alu_x + alu_w, mem_ext.x - 1, (my - sy).abs(), lane, 3, false);
+            let dlx = bundle_diag(
+                alu_x + alu_w,
+                mem_ext.x - 1,
+                (my - sy).abs(),
+                lane,
+                3,
+                false,
+            );
             if lane != 1 {
                 let sp = (alu_x + alu_w - 1, sy);
                 let dp = add_pin(mem_ext.x, my, PinDir::Left);
                 let pts = route_chamfer_h(alu_x + alu_w, sy, dp.0 - 1, my, dlx);
                 let vias: &'static [f64] = if lane == 2 { &[0.5] } else { &[] };
-                push_trace(pts, vias, "EXEC", "MEM", Some(sp), Some(dp), "mem_ext", (3 - lane) as usize, 28.0, 1.6, 0.0, 6.0, '─');
+                push_trace(
+                    pts,
+                    vias,
+                    "EXEC",
+                    "MEM",
+                    Some(sp),
+                    Some(dp),
+                    "mem_ext",
+                    (3 - lane) as usize,
+                    28.0,
+                    1.6,
+                    0.0,
+                    6.0,
+                    '─',
+                );
             } else {
                 let sp = add_pin(mem_ext.x, my, PinDir::Left);
                 let dp = (alu_x + alu_w - 1, sy);
                 let pts = route_chamfer_h(sp.0 - 1, my, alu_x + alu_w, sy, dlx);
-                push_trace(pts, &[], "MEM", "EXEC", Some(sp), Some(dp), "mem_ext", 1, 26.0, 1.6, 0.65, 5.5, '─');
+                push_trace(
+                    pts,
+                    &[],
+                    "MEM",
+                    "EXEC",
+                    Some(sp),
+                    Some(dp),
+                    "mem_ext",
+                    1,
+                    26.0,
+                    1.6,
+                    0.65,
+                    5.5,
+                    '─',
+                );
             }
         }
 
@@ -914,7 +1399,21 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
             let sp = add_pin(pc_b.x + pc_b.w - 1, ly, PinDir::Right);
             let dp = add_pin(dec_b.x, ly, PinDir::Left);
             let pts = route_ortho(&[(sp.0 + 1, ly), (dp.0 - 1, ly)]);
-            push_trace(pts, &[], "PC", "DECODE", Some(sp), Some(dp), "pc_dec", (3 - bi) as usize, 26.0, 1.6, 0.0, 5.5, '─');
+            push_trace(
+                pts,
+                &[],
+                "PC",
+                "DECODE",
+                Some(sp),
+                Some(dp),
+                "pc_dec",
+                (3 - bi) as usize,
+                26.0,
+                1.6,
+                0.0,
+                5.5,
+                '─',
+            );
         }
 
         for bi in 0..2 {
@@ -922,7 +1421,21 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
             let sp = add_pin(dec_b.x + dec_b.w - 1, ly, PinDir::Right);
             let dp = add_pin(pipe_b.x, ly, PinDir::Left);
             let pts = route_ortho(&[(sp.0 + 1, ly), (dp.0 - 1, ly)]);
-            push_trace(pts, &[], "DECODE", "PIPE", Some(sp), Some(dp), "ctrl", bi as usize, 26.0, 1.6, 0.0, 5.5, '─');
+            push_trace(
+                pts,
+                &[],
+                "DECODE",
+                "PIPE",
+                Some(sp),
+                Some(dp),
+                "ctrl",
+                bi as usize,
+                26.0,
+                1.6,
+                0.0,
+                5.5,
+                '─',
+            );
         }
 
         for (bi, tx) in [reg_b.x + 15, alu_x + 5].into_iter().enumerate() {
@@ -932,11 +1445,29 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
                 let sp = add_pin(tx, dec_b.y + dec_b.h - 1, PinDir::Down);
                 (sp, route_ortho(&[(tx, sy), (tx, dy)]))
             } else {
-                let sx = if bi == 0 { dec_b.x + 3 } else { dec_b.x + dec_b.w - 4 };
+                let sx = if bi == 0 {
+                    dec_b.x + 3
+                } else {
+                    dec_b.x + dec_b.w - 4
+                };
                 let sp = add_pin(sx, dec_b.y + dec_b.h - 1, PinDir::Down);
                 (sp, route_ortho(&[(sx, sy), (tx, sy), (tx, dy)]))
             };
-            push_trace(pts, &[], "DECODE", if bi == 0 { "REG" } else { "EXEC" }, Some(sp), None, "ctrl", bi + 1, 26.0, 1.6, 0.0, 5.5, '│');
+            push_trace(
+                pts,
+                &[],
+                "DECODE",
+                if bi == 0 { "REG" } else { "EXEC" },
+                Some(sp),
+                None,
+                "ctrl",
+                bi + 1,
+                26.0,
+                1.6,
+                0.0,
+                5.5,
+                '│',
+            );
         }
 
         for bi in 0..4 {
@@ -944,7 +1475,21 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
             let sp = add_pin(reg_b.x + reg_b.w - 1, ly, PinDir::Right);
             let pts = route_ortho(&[(sp.0 + 1, ly), (alu_x - 1, ly)]);
             let vias: &'static [f64] = if bi == 0 { &[0.5] } else { &[] };
-            push_trace(pts, vias, "REG", "EXEC", Some(sp), None, "op_a", (3 - bi) as usize, 26.0, 1.6, 0.0, 5.5, '─');
+            push_trace(
+                pts,
+                vias,
+                "REG",
+                "EXEC",
+                Some(sp),
+                None,
+                "op_a",
+                (3 - bi) as usize,
+                26.0,
+                1.6,
+                0.0,
+                5.5,
+                '─',
+            );
         }
 
         for bi in 0..4 {
@@ -952,7 +1497,21 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
             let sp = add_pin(reg_b.x + reg_b.w - 1, ly, PinDir::Right);
             let pts = route_ortho(&[(sp.0 + 1, ly), (alu_x - 1, ly)]);
             let vias: &'static [f64] = if bi == 3 { &[0.5] } else { &[] };
-            push_trace(pts, vias, "REG", "EXEC", Some(sp), None, "op_b", (3 - bi) as usize, 26.0, 1.6, 0.0, 5.5, '─');
+            push_trace(
+                pts,
+                vias,
+                "REG",
+                "EXEC",
+                Some(sp),
+                None,
+                "op_b",
+                (3 - bi) as usize,
+                26.0,
+                1.6,
+                0.0,
+                5.5,
+                '─',
+            );
         }
 
         for bi in 0..2 {
@@ -961,15 +1520,38 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
             let reg_in_x = reg_b.x + 12 - bi * 4;
             if bot_y < base_by - 1 {
                 let dp = add_pin(reg_in_x, reg_b.y + reg_b.h - 1, PinDir::Down);
-                let pts = route_ortho(&[(tap_x, alu_y + alu_h), (tap_x, bot_y), (reg_in_x, bot_y), (reg_in_x, reg_b.y + reg_b.h)]);
-                push_trace(pts, &[0.4, 0.72], "EXEC", "REG", None, Some(dp), "wb", (3 - bi * 2) as usize, 26.0, 1.6, 0.0, 5.5, '─');
+                let pts = route_ortho(&[
+                    (tap_x, alu_y + alu_h),
+                    (tap_x, bot_y),
+                    (reg_in_x, bot_y),
+                    (reg_in_x, reg_b.y + reg_b.h),
+                ]);
+                push_trace(
+                    pts,
+                    &[0.4, 0.72],
+                    "EXEC",
+                    "REG",
+                    None,
+                    Some(dp),
+                    "wb",
+                    (3 - bi * 2) as usize,
+                    26.0,
+                    1.6,
+                    0.0,
+                    5.5,
+                    '─',
+                );
             }
         }
 
         silkscreen_labels.extend([
             (cx0 + 18, 3, "CLK_RAIL 48MHz".to_string()),
             (reg_b.x + reg_b.w + 1, alu_y, "OP_A 4b".to_string()),
-            (reg_b.x + reg_b.w + 1, alu_y + alu_h - 1, "OP_B 4b".to_string()),
+            (
+                reg_b.x + reg_b.w + 1,
+                alu_y + alu_h - 1,
+                "OP_B 4b".to_string(),
+            ),
             (reg_b.x + 15, alu_y + alu_h + 1, "WB[3:0]".to_string()),
             (cols_i / 2 - 4, base_by - 1, "DMA[3:0]".to_string()),
             (lx + 6, clk.y + clk.h + 2, "C1 ┤├".to_string()),
@@ -1001,10 +1583,38 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
         let pw = 11;
         let rx = cols_i - 1 - pw;
 
-        let clk = BoxSpec { name: "CLK", x: lx, y: 3, w: pw, h: 5, role: BoxRole::Periph };
-        let io_b = BoxSpec { name: "I/O", x: lx, y: rows_i - 8, w: pw, h: 5, role: BoxRole::Periph };
-        let alu_ext = BoxSpec { name: "ALU", x: rx, y: 3, w: pw, h: 5, role: BoxRole::Periph };
-        let mem_ext = BoxSpec { name: "MEM", x: rx, y: rows_i - 8, w: pw, h: 5, role: BoxRole::Periph };
+        let clk = BoxSpec {
+            name: "CLK",
+            x: lx,
+            y: 3,
+            w: pw,
+            h: 5,
+            role: BoxRole::Periph,
+        };
+        let io_b = BoxSpec {
+            name: "I/O",
+            x: lx,
+            y: rows_i - 8,
+            w: pw,
+            h: 5,
+            role: BoxRole::Periph,
+        };
+        let alu_ext = BoxSpec {
+            name: "ALU",
+            x: rx,
+            y: 3,
+            w: pw,
+            h: 5,
+            role: BoxRole::Periph,
+        };
+        let mem_ext = BoxSpec {
+            name: "MEM",
+            x: rx,
+            y: rows_i - 8,
+            w: pw,
+            h: 5,
+            role: BoxRole::Periph,
+        };
 
         let center_l = lx + pw + 4;
         let center_r = rx - 4;
@@ -1012,9 +1622,30 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
         let cx0 = center_l + ((core_w - 44) / 2).max(0);
         let cy0 = 3;
 
-        let pc_b = BoxSpec { name: "PC", x: cx0, y: cy0, w: 12, h: 4, role: BoxRole::Core };
-        let dec_b = BoxSpec { name: "DECODE", x: cx0 + 16, y: cy0, w: 16, h: 4, role: BoxRole::Core };
-        let reg_b = BoxSpec { name: "REG FILE", x: cx0, y: cy0 + 6, w: 15, h: 11, role: BoxRole::Core };
+        let pc_b = BoxSpec {
+            name: "PC",
+            x: cx0,
+            y: cy0,
+            w: 12,
+            h: 4,
+            role: BoxRole::Core,
+        };
+        let dec_b = BoxSpec {
+            name: "DECODE",
+            x: cx0 + 16,
+            y: cy0,
+            w: 16,
+            h: 4,
+            role: BoxRole::Core,
+        };
+        let reg_b = BoxSpec {
+            name: "REG FILE",
+            x: cx0,
+            y: cy0 + 6,
+            w: 15,
+            h: 11,
+            role: BoxRole::Core,
+        };
         alu_x = cx0 + 23;
         alu_y = cy0 + 6;
         alu_w = 17;
@@ -1024,26 +1655,106 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
         let alu_tx = alu_ext.x + alu_ext.w - 3;
         let sp = add_pin(clk_tx, clk.y, PinDir::Up);
         let dp = add_pin(alu_tx, alu_ext.y, PinDir::Up);
-        push_trace(route_ortho(&[(clk_tx, clk.y - 1), (clk_tx, 1), (alu_tx, 1), (alu_tx, alu_ext.y - 1)]), &[0.35, 0.65], "CLK", "ALU", Some(sp), Some(dp), "clk", 0, 32.0, 1.0, 0.15, 6.0, '─');
+        push_trace(
+            route_ortho(&[
+                (clk_tx, clk.y - 1),
+                (clk_tx, 1),
+                (alu_tx, 1),
+                (alu_tx, alu_ext.y - 1),
+            ]),
+            &[0.35, 0.65],
+            "CLK",
+            "ALU",
+            Some(sp),
+            Some(dp),
+            "clk",
+            0,
+            32.0,
+            1.0,
+            0.15,
+            6.0,
+            '─',
+        );
 
         let sp = add_pin(clk_tx, clk.y + clk.h - 1, PinDir::Down);
         let dp = add_pin(clk_tx, io_b.y, PinDir::Up);
-        push_trace(route_ortho(&[(clk_tx, clk.y + clk.h), (clk_tx, io_b.y - 1)]), &[0.5], "CLK", "I/O", Some(sp), Some(dp), "clk", 1, 20.0, 1.0, 0.45, 4.5, '│');
+        push_trace(
+            route_ortho(&[(clk_tx, clk.y + clk.h), (clk_tx, io_b.y - 1)]),
+            &[0.5],
+            "CLK",
+            "I/O",
+            Some(sp),
+            Some(dp),
+            "clk",
+            1,
+            20.0,
+            1.0,
+            0.45,
+            4.5,
+            '│',
+        );
 
         let sp = add_pin(alu_tx, alu_ext.y + alu_ext.h - 1, PinDir::Down);
         let dp = add_pin(alu_tx, mem_ext.y, PinDir::Up);
-        push_trace(route_ortho(&[(alu_tx, alu_ext.y + alu_ext.h), (alu_tx, mem_ext.y - 1)]), &[0.5], "ALU", "MEM", Some(sp), Some(dp), "alu_mem", 3, 20.0, 1.4, 0.35, 4.5, '│');
+        push_trace(
+            route_ortho(&[(alu_tx, alu_ext.y + alu_ext.h), (alu_tx, mem_ext.y - 1)]),
+            &[0.5],
+            "ALU",
+            "MEM",
+            Some(sp),
+            Some(dp),
+            "alu_mem",
+            3,
+            20.0,
+            1.4,
+            0.35,
+            4.5,
+            '│',
+        );
 
         let by = rows_i - 2;
         let ix = io_b.x + io_b.w - 3;
         let mx = mem_ext.x + 2;
         let sp = add_pin(ix, io_b.y + io_b.h - 1, PinDir::Down);
         let dp = add_pin(mx, mem_ext.y + mem_ext.h - 1, PinDir::Down);
-        push_trace(route_ortho(&[(ix, io_b.y + io_b.h), (ix, by), (mx, by), (mx, mem_ext.y + mem_ext.h)]), &[0.5], "I/O", "MEM", Some(sp), Some(dp), "dma", 3, 32.0, 1.7, 0.25, 6.0, '─');
+        push_trace(
+            route_ortho(&[
+                (ix, io_b.y + io_b.h),
+                (ix, by),
+                (mx, by),
+                (mx, mem_ext.y + mem_ext.h),
+            ]),
+            &[0.5],
+            "I/O",
+            "MEM",
+            Some(sp),
+            Some(dp),
+            "dma",
+            3,
+            32.0,
+            1.7,
+            0.25,
+            6.0,
+            '─',
+        );
 
         let sp = add_pin(clk.x + clk.w - 1, clk.y + 2, PinDir::Right);
         let dp = add_pin(pc_b.x, pc_b.y + 2, PinDir::Left);
-        push_trace(route_ortho(&[(sp.0 + 1, sp.1), (dp.0 - 1, dp.1)]), &[], "CLK", "PC", Some(sp), Some(dp), "clk", 0, 22.0, 1.0, 0.1, 4.0, '─');
+        push_trace(
+            route_ortho(&[(sp.0 + 1, sp.1), (dp.0 - 1, dp.1)]),
+            &[],
+            "CLK",
+            "PC",
+            Some(sp),
+            Some(dp),
+            "clk",
+            0,
+            22.0,
+            1.0,
+            0.1,
+            4.0,
+            '─',
+        );
 
         for lane in 0..2 {
             let iy = io_b.y + 1 + lane;
@@ -1051,7 +1762,21 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
             let sp = add_pin(io_b.x + io_b.w - 1, iy, PinDir::Right);
             let dp = add_pin(reg_b.x, ry, PinDir::Left);
             let dlx = bundle_diag(io_b.x + io_b.w, reg_b.x - 1, (ry - iy).abs(), lane, 2, true);
-            push_trace(route_chamfer_h(sp.0 + 1, iy, dp.0 - 1, ry, dlx), &[], "I/O", "REG", Some(sp), Some(dp), "io_ext", (3 - lane) as usize, 22.0, 1.6, 0.3 + lane as f64 * 0.4, 4.5, '─');
+            push_trace(
+                route_chamfer_h(sp.0 + 1, iy, dp.0 - 1, ry, dlx),
+                &[],
+                "I/O",
+                "REG",
+                Some(sp),
+                Some(dp),
+                "io_ext",
+                (3 - lane) as usize,
+                22.0,
+                1.6,
+                0.3 + lane as f64 * 0.4,
+                4.5,
+                '─',
+            );
         }
 
         for lane in 0..2 {
@@ -1059,42 +1784,152 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
             let ay = alu_ext.y + 2 + lane;
             let dp = add_pin(alu_ext.x, ay, PinDir::Left);
             let dlx = bundle_diag(alu_x + alu_w, alu_ext.x - 1, (ay - sy).abs(), lane, 2, true);
-            push_trace(route_chamfer_h(alu_x + alu_w, sy, dp.0 - 1, ay, dlx), &[], "EXEC", "ALU", None, Some(dp), "alu_ext", (3 - lane) as usize, 24.0, 1.6, 0.0, 4.5, '─');
+            push_trace(
+                route_chamfer_h(alu_x + alu_w, sy, dp.0 - 1, ay, dlx),
+                &[],
+                "EXEC",
+                "ALU",
+                None,
+                Some(dp),
+                "alu_ext",
+                (3 - lane) as usize,
+                24.0,
+                1.6,
+                0.0,
+                4.5,
+                '─',
+            );
         }
 
         for lane in 0..2 {
             let sy = alu_y + alu_h - 4 + lane;
             let my = mem_ext.y + 1 + lane;
             let dp = add_pin(mem_ext.x, my, PinDir::Left);
-            let dlx = bundle_diag(alu_x + alu_w, mem_ext.x - 1, (my - sy).abs(), lane, 2, false);
-            push_trace(route_chamfer_h(alu_x + alu_w, sy, dp.0 - 1, my, dlx), &[], "EXEC", "MEM", None, Some(dp), "mem_ext", (3 - lane) as usize, 24.0, 1.6, 0.0, 4.5, '─');
+            let dlx = bundle_diag(
+                alu_x + alu_w,
+                mem_ext.x - 1,
+                (my - sy).abs(),
+                lane,
+                2,
+                false,
+            );
+            push_trace(
+                route_chamfer_h(alu_x + alu_w, sy, dp.0 - 1, my, dlx),
+                &[],
+                "EXEC",
+                "MEM",
+                None,
+                Some(dp),
+                "mem_ext",
+                (3 - lane) as usize,
+                24.0,
+                1.6,
+                0.0,
+                4.5,
+                '─',
+            );
         }
 
         for bi in 0..2 {
             let ly = pc_b.y + 1 + bi;
             let sp = add_pin(pc_b.x + pc_b.w - 1, ly, PinDir::Right);
             let dp = add_pin(dec_b.x, ly, PinDir::Left);
-            push_trace(route_ortho(&[(sp.0 + 1, ly), (dp.0 - 1, ly)]), &[], "PC", "DECODE", Some(sp), Some(dp), "pc_dec", (3 - bi * 2) as usize, 26.0, 1.6, 0.0, 5.5, '─');
+            push_trace(
+                route_ortho(&[(sp.0 + 1, ly), (dp.0 - 1, ly)]),
+                &[],
+                "PC",
+                "DECODE",
+                Some(sp),
+                Some(dp),
+                "pc_dec",
+                (3 - bi * 2) as usize,
+                26.0,
+                1.6,
+                0.0,
+                5.5,
+                '─',
+            );
         }
 
         let sp = add_pin(dec_b.x + 8, dec_b.y + dec_b.h - 1, PinDir::Down);
-        push_trace(route_ortho(&[(dec_b.x + 8, dec_b.y + dec_b.h), (dec_b.x + 8, alu_y - 1)]), &[], "DECODE", "EXEC", Some(sp), None, "ctrl", 2, 26.0, 1.6, 0.0, 5.5, '│');
+        push_trace(
+            route_ortho(&[(dec_b.x + 8, dec_b.y + dec_b.h), (dec_b.x + 8, alu_y - 1)]),
+            &[],
+            "DECODE",
+            "EXEC",
+            Some(sp),
+            None,
+            "ctrl",
+            2,
+            26.0,
+            1.6,
+            0.0,
+            5.5,
+            '│',
+        );
 
         for bi in 0..3 {
             let ly = alu_y + 1 + bi;
             let sp = add_pin(reg_b.x + reg_b.w - 1, ly, PinDir::Right);
-            push_trace(route_ortho(&[(sp.0 + 1, ly), (alu_x - 1, ly)]), &[], "REG", "EXEC", Some(sp), None, "op_a", (3 - bi) as usize, 26.0, 1.6, 0.0, 5.5, '─');
+            push_trace(
+                route_ortho(&[(sp.0 + 1, ly), (alu_x - 1, ly)]),
+                &[],
+                "REG",
+                "EXEC",
+                Some(sp),
+                None,
+                "op_a",
+                (3 - bi) as usize,
+                26.0,
+                1.6,
+                0.0,
+                5.5,
+                '─',
+            );
         }
         for bi in 0..3 {
             let ly = alu_y + alu_h - 4 + bi;
             let sp = add_pin(reg_b.x + reg_b.w - 1, ly, PinDir::Right);
-            push_trace(route_ortho(&[(sp.0 + 1, ly), (alu_x - 1, ly)]), &[], "REG", "EXEC", Some(sp), None, "op_b", (3 - bi) as usize, 26.0, 1.6, 0.0, 5.5, '─');
+            push_trace(
+                route_ortho(&[(sp.0 + 1, ly), (alu_x - 1, ly)]),
+                &[],
+                "REG",
+                "EXEC",
+                Some(sp),
+                None,
+                "op_b",
+                (3 - bi) as usize,
+                26.0,
+                1.6,
+                0.0,
+                5.5,
+                '─',
+            );
         }
 
         let wb_y = alu_y + alu_h + 1;
         if wb_y < by {
             let dp = add_pin(reg_b.x + 7, reg_b.y + reg_b.h - 1, PinDir::Down);
-            push_trace(route_ortho(&[(alu_x + 8, alu_y + alu_h), (alu_x + 8, wb_y), (reg_b.x + 7, wb_y), (reg_b.x + 7, reg_b.y + reg_b.h)]), &[0.5], "EXEC", "REG", None, Some(dp), "wb", 3, 26.0, 1.6, 0.0, 5.5, '─');
+            push_trace(
+                route_ortho(&[
+                    (alu_x + 8, alu_y + alu_h),
+                    (alu_x + 8, wb_y),
+                    (reg_b.x + 7, wb_y),
+                    (reg_b.x + 7, reg_b.y + reg_b.h),
+                ]),
+                &[0.5],
+                "EXEC",
+                "REG",
+                None,
+                Some(dp),
+                "wb",
+                3,
+                26.0,
+                1.6,
+                0.0,
+                5.5,
+                '─',
+            );
         }
 
         silkscreen_labels.extend([
@@ -1111,12 +1946,19 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
         boxes.insert("REG", reg_b);
     } else {
         mode = "compact";
-        let rw = (cols_i / 4).min(14).max(11);
-        let rh = (rows_i - 6).min(8).max(6);
+        let rw = (cols_i / 4).clamp(11, 14);
+        let rh = (rows_i - 6).clamp(6, 8);
         let cy = ((rows_i - rh) / 2).max(2);
-        let reg_b = BoxSpec { name: "REG", x: 2, y: cy, w: rw, h: rh, role: BoxRole::Core };
-        alu_w = (cols_i / 3).min(15).max(11);
-        alu_h = (rows_i - 5).min(9).max(7);
+        let reg_b = BoxSpec {
+            name: "REG",
+            x: 2,
+            y: cy,
+            w: rw,
+            h: rh,
+            role: BoxRole::Core,
+        };
+        alu_w = (cols_i / 3).clamp(11, 15);
+        alu_h = (rows_i - 5).clamp(7, 9);
         alu_x = ((cols_i - alu_w) / 2).max(reg_b.x + reg_b.w + 4);
         alu_y = ((rows_i - alu_h) / 2).max(2);
         let mem_ext = BoxSpec {
@@ -1127,9 +1969,57 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
             h: rh,
             role: BoxRole::Periph,
         };
-        push_trace(route_ortho(&[(reg_b.x + reg_b.w, alu_y + 1), (alu_x - 1, alu_y + 1)]), &[], "REG", "EXEC", None, None, "op_a", 3, 26.0, 1.6, 0.0, 5.5, '─');
-        push_trace(route_ortho(&[(reg_b.x + reg_b.w, alu_y + alu_h - 2), (alu_x - 1, alu_y + alu_h - 2)]), &[], "REG", "EXEC", None, None, "op_b", 2, 26.0, 1.6, 0.0, 5.5, '─');
-        push_trace(route_ortho(&[(alu_x + alu_w, alu_y + alu_h / 2), (mem_ext.x - 1, alu_y + alu_h / 2)]), &[], "EXEC", "MEM", None, None, "mem_ext", 3, 26.0, 1.6, 0.0, 5.5, '─');
+        push_trace(
+            route_ortho(&[(reg_b.x + reg_b.w, alu_y + 1), (alu_x - 1, alu_y + 1)]),
+            &[],
+            "REG",
+            "EXEC",
+            None,
+            None,
+            "op_a",
+            3,
+            26.0,
+            1.6,
+            0.0,
+            5.5,
+            '─',
+        );
+        push_trace(
+            route_ortho(&[
+                (reg_b.x + reg_b.w, alu_y + alu_h - 2),
+                (alu_x - 1, alu_y + alu_h - 2),
+            ]),
+            &[],
+            "REG",
+            "EXEC",
+            None,
+            None,
+            "op_b",
+            2,
+            26.0,
+            1.6,
+            0.0,
+            5.5,
+            '─',
+        );
+        push_trace(
+            route_ortho(&[
+                (alu_x + alu_w, alu_y + alu_h / 2),
+                (mem_ext.x - 1, alu_y + alu_h / 2),
+            ]),
+            &[],
+            "EXEC",
+            "MEM",
+            None,
+            None,
+            "mem_ext",
+            3,
+            26.0,
+            1.6,
+            0.0,
+            5.5,
+            '─',
+        );
         boxes.insert("REG", reg_b);
         boxes.insert("MEM", mem_ext);
     }
@@ -1160,10 +2050,27 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
         (1, rows_i - 1, '└'),
         (cols_i - 2, rows_i - 1, '┘'),
     ] {
-        static_cells.push(StaticCell { x: cx, y: cy, glyph: corner, role: RoleColor::BoardDim, attrs: 2 });
+        static_cells.push(StaticCell {
+            x: cx,
+            y: cy,
+            glyph: corner,
+            role: RoleColor::BoardDim,
+            attrs: 2,
+        });
     }
-    for &(cx, cy) in &[(3, 0), (cols_i - 4, 0), (3, rows_i - 1), (cols_i - 4, rows_i - 1)] {
-        static_cells.push(StaticCell { x: cx, y: cy, glyph: '◎', role: RoleColor::BoardVia, attrs: 0 });
+    for &(cx, cy) in &[
+        (3, 0),
+        (cols_i - 4, 0),
+        (3, rows_i - 1),
+        (cols_i - 4, rows_i - 1),
+    ] {
+        static_cells.push(StaticCell {
+            x: cx,
+            y: cy,
+            glyph: '◎',
+            role: RoleColor::BoardVia,
+            attrs: 0,
+        });
     }
 
     let header = if mode == "wide" {
@@ -1175,14 +2082,26 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
     for (idx, ch) in header.chars().enumerate() {
         let tx = 6 + idx as i32;
         if tx < cols_i - 14 {
-            static_cells.push(StaticCell { x: tx, y: 0, glyph: ch, role: RoleColor::BoardDim, attrs: 2 });
+            static_cells.push(StaticCell {
+                x: tx,
+                y: 0,
+                glyph: ch,
+                role: RoleColor::BoardDim,
+                attrs: 2,
+            });
         }
     }
     if mode == "wide" && cols_i >= 100 {
         for (idx, ch) in "VDD 1.2V · GND".chars().enumerate() {
             let tx = cols_i - 20 + idx as i32;
             if tx > 6 + header_len + 2 {
-                static_cells.push(StaticCell { x: tx, y: 0, glyph: ch, role: RoleColor::BoardDim, attrs: 2 });
+                static_cells.push(StaticCell {
+                    x: tx,
+                    y: 0,
+                    glyph: ch,
+                    role: RoleColor::BoardDim,
+                    attrs: 2,
+                });
             }
         }
     }
@@ -1190,22 +2109,49 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
     if mode == "wide" {
         for gx in (cols_i - 18..cols_i - 6).step_by(2) {
             if !occupied.contains(&(gx, rows_i - 1)) {
-                static_cells.push(StaticCell { x: gx, y: rows_i - 1, glyph: '╤', role: RoleColor::BoardVia, attrs: 2 });
+                static_cells.push(StaticCell {
+                    x: gx,
+                    y: rows_i - 1,
+                    glyph: '╤',
+                    role: RoleColor::BoardVia,
+                    attrs: 2,
+                });
             }
         }
         for gx in (6..18).step_by(2) {
             if !occupied.contains(&(gx, rows_i - 1)) {
-                static_cells.push(StaticCell { x: gx, y: rows_i - 1, glyph: '╤', role: RoleColor::BoardVia, attrs: 2 });
+                static_cells.push(StaticCell {
+                    x: gx,
+                    y: rows_i - 1,
+                    glyph: '╤',
+                    role: RoleColor::BoardVia,
+                    attrs: 2,
+                });
             }
         }
     }
 
     for (sx, sy, stext) in &silkscreen_labels {
-        add_silkscreen_text(&mut static_cells, &occupied, *sx, *sy, stext, cols_i, rows_i);
+        add_silkscreen_text(
+            &mut static_cells,
+            &occupied,
+            *sx,
+            *sy,
+            stext,
+            cols_i,
+            rows_i,
+        );
     }
     for &(px, py, pg) in &passives {
-        if px >= 1 && px < cols_i - 1 && py >= 1 && py < rows_i - 1 && !occupied.contains(&(px, py)) {
-            static_cells.push(StaticCell { x: px, y: py, glyph: pg, role: RoleColor::BoardDim, attrs: 2 });
+        if px >= 1 && px < cols_i - 1 && py >= 1 && py < rows_i - 1 && !occupied.contains(&(px, py))
+        {
+            static_cells.push(StaticCell {
+                x: px,
+                y: py,
+                glyph: pg,
+                role: RoleColor::BoardDim,
+                attrs: 2,
+            });
         }
     }
 
@@ -1227,7 +2173,13 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
                 RoleColor::TraceDim
             };
             let attrs = if vias.contains(&(px, py)) { 0 } else { 2 };
-            static_cells.push(StaticCell { x: px, y: py, glyph: g, role, attrs });
+            static_cells.push(StaticCell {
+                x: px,
+                y: py,
+                glyph: g,
+                role,
+                attrs,
+            });
         }
         traces.push(BitTrace {
             points: spec.pts,
@@ -1332,7 +2284,13 @@ impl Animation for PcbTracesAnim {
 
         // 1. Stamp static PCB, SMT passives, silkscreen, peripherals, open CPU core, and EXEC wedge.
         for sc in &layout.static_cells {
-            surf.set_glyph(sc.x, sc.y, sc.glyph, Some(self.role_color(sc.role)), sc.attrs);
+            surf.set_glyph(
+                sc.x,
+                sc.y,
+                sc.glyph,
+                Some(self.role_color(sc.role)),
+                sc.attrs,
+            );
         }
 
         // 2. Deterministic real CPU instruction pipeline
@@ -1424,7 +2382,7 @@ impl Animation for PcbTracesAnim {
                     *v = v.max(s * 0.8);
                 }
                 if let Some(sp) = tr.src_pin {
-                    let replace = pin_pulse.get(&sp).map_or(true, |prev| s > prev.0);
+                    let replace = pin_pulse.get(&sp).is_none_or(|prev| s > prev.0);
                     if replace {
                         pin_pulse.insert(sp, (s, is_clk));
                     }
@@ -1436,7 +2394,7 @@ impl Animation for PcbTracesAnim {
                     *v = v.max(s);
                 }
                 if let Some(dp) = tr.dst_pin {
-                    let replace = pin_pulse.get(&dp).map_or(true, |prev| s > prev.0);
+                    let replace = pin_pulse.get(&dp).is_none_or(|prev| s > prev.0);
                     if replace {
                         pin_pulse.insert(dp, (s, is_clk));
                     }
@@ -1474,7 +2432,11 @@ impl Animation for PcbTracesAnim {
                             '█'
                         }
                     } else if is_via {
-                        if is_high { '●' } else { '○' }
+                        if is_high {
+                            '●'
+                        } else {
+                            '○'
+                        }
                     } else if is_high {
                         '1'
                     } else {
@@ -1517,7 +2479,11 @@ impl Animation for PcbTracesAnim {
             if strength < 0.25 {
                 continue;
             }
-            let lut = if is_clk_pin { &self.clk_lut } else { &self.bit1_lut };
+            let lut = if is_clk_pin {
+                &self.clk_lut
+            } else {
+                &self.bit1_lut
+            };
             if strength > 0.65 {
                 surf.set_glyph(px, py, '✦', Some(lut[lut.len() - 1]), 1);
             } else {
@@ -1531,7 +2497,13 @@ impl Animation for PcbTracesAnim {
 
         if let Some(b) = layout.boxes.get("CLK") {
             let p = ic_pulse["CLK"];
-            let xtal = if p > 0.55 { '✦' } else if p > 0.25 { '◈' } else { '○' };
+            let xtal = if p > 0.55 {
+                '✦'
+            } else if p > 0.25 {
+                '◈'
+            } else {
+                '○'
+            };
             let txt = if b.w >= 14 {
                 format!("{xtal} 48.0MHz")
             } else {
@@ -1542,7 +2514,11 @@ impl Animation for PcbTracesAnim {
                 b.x + 2,
                 b.y + 1,
                 &take_chars(&txt, max_w),
-                Some(if p > 0.45 { self.clk_lut[clk_max] } else { self.clk_lut[34] }),
+                Some(if p > 0.45 {
+                    self.clk_lut[clk_max]
+                } else {
+                    self.clk_lut[34]
+                }),
                 None,
                 if p > 0.45 { 1 } else { 0 },
             );
@@ -1551,7 +2527,11 @@ impl Animation for PcbTracesAnim {
                     b.x + 2,
                     b.y + 2,
                     &take_chars("XTAL ┤█├ PLL●", max_w),
-                    Some(if p > 0.35 { self.trace_lut[36] } else { self.ic_lut[20] }),
+                    Some(if p > 0.35 {
+                        self.trace_lut[36]
+                    } else {
+                        self.ic_lut[20]
+                    }),
                     None,
                     if p > 0.35 { 0 } else { 2 },
                 );
@@ -1563,7 +2543,11 @@ impl Animation for PcbTracesAnim {
                     b.x + 2,
                     b.y + 4,
                     &rot_chars(wave_hi, sh, w_len),
-                    Some(if p > 0.35 { self.clk_lut[clk_max] } else { self.clk_lut[26] }),
+                    Some(if p > 0.35 {
+                        self.clk_lut[clk_max]
+                    } else {
+                        self.clk_lut[26]
+                    }),
                     None,
                     if p > 0.45 { 1 } else { 0 },
                 );
@@ -1590,13 +2574,21 @@ impl Animation for PcbTracesAnim {
             let p = ic_pulse["I/O"];
             let tx_on = tick.rem_euclid(6) < 3 || p > 0.4;
             let rx_on = (tick + 3).rem_euclid(6) < 3 || p > 0.3;
-            let io_str = format!("{}TX {}RX", if tx_on { '●' } else { '○' }, if rx_on { '●' } else { '○' });
+            let io_str = format!(
+                "{}TX {}RX",
+                if tx_on { '●' } else { '○' },
+                if rx_on { '●' } else { '○' }
+            );
             let max_w = (b.w - 3).max(0) as usize;
             surf.draw_text(
                 b.x + 2,
                 b.y + 1,
                 &take_chars(&io_str, max_w),
-                Some(if p > 0.4 { self.bit1_lut[b1_max] } else { self.trace_lut[36] }),
+                Some(if p > 0.4 {
+                    self.bit1_lut[b1_max]
+                } else {
+                    self.trace_lut[36]
+                }),
                 None,
                 if p > 0.4 { 1 } else { 0 },
             );
@@ -1605,8 +2597,15 @@ impl Animation for PcbTracesAnim {
                 surf.draw_text(
                     b.x + 2,
                     b.y + 2,
-                    &take_chars(&format!("IRQ:{} DMA:●", if irq_on { '●' } else { '○' }), max_w),
-                    Some(if irq_on { self.bit1_lut[b1_max] } else { self.ic_lut[22] }),
+                    &take_chars(
+                        &format!("IRQ:{} DMA:●", if irq_on { '●' } else { '○' }),
+                        max_w,
+                    ),
+                    Some(if irq_on {
+                        self.bit1_lut[b1_max]
+                    } else {
+                        self.ic_lut[22]
+                    }),
                     None,
                     if irq_on { 1 } else { 2 },
                 );
@@ -1614,7 +2613,11 @@ impl Animation for PcbTracesAnim {
                     b.x + 2,
                     b.y + 4,
                     &take_chars(&format!("IN  {:04b}", cur.val_a), max_w),
-                    Some(if p > 0.3 { self.bit1_lut[36] } else { self.ic_lut[26] }),
+                    Some(if p > 0.3 {
+                        self.bit1_lut[36]
+                    } else {
+                        self.ic_lut[26]
+                    }),
                     None,
                     if p > 0.3 { 0 } else { 2 },
                 );
@@ -1622,7 +2625,11 @@ impl Animation for PcbTracesAnim {
                     b.x + 2,
                     b.y + 5,
                     &take_chars(&format!("OUT {:04b}", cur.result), max_w),
-                    Some(if p > 0.3 { self.trace_lut[40] } else { self.ic_lut[22] }),
+                    Some(if p > 0.3 {
+                        self.trace_lut[40]
+                    } else {
+                        self.ic_lut[22]
+                    }),
                     None,
                     if p > 0.3 { 0 } else { 2 },
                 );
@@ -1652,21 +2659,67 @@ impl Animation for PcbTracesAnim {
                 b.x + 2,
                 b.y + 1,
                 &take_chars(&op_s, max_w),
-                Some(if p > 0.35 { self.alu_lut[alu_max] } else { self.alu_lut[34] }),
+                Some(if p > 0.35 {
+                    self.alu_lut[alu_max]
+                } else {
+                    self.alu_lut[34]
+                }),
                 None,
                 if p > 0.35 { 1 } else { 0 },
             );
             if b.h >= 8 {
-                let v0: String = (0..4).map(|i| if ((cur.val_a >> (3 - i)) & 1) != 0 { '▓' } else { '░' }).collect();
-                let v1: String = (0..4).map(|i| if ((cur.val_b >> (3 - i)) & 1) != 0 { '▓' } else { '░' }).collect();
-                let vo: String = (0..4).map(|i| if ((cur.result >> (3 - i)) & 1) != 0 { '█' } else { '░' }).collect();
-                surf.draw_text(b.x + 2, b.y + 3, &take_chars(&format!("V0  {v0}"), max_w), Some(self.bit1_lut[34]), None, 0);
-                surf.draw_text(b.x + 2, b.y + 4, &take_chars(&format!("V1  {v1}"), max_w), Some(self.bit0_lut[34]), None, 0);
+                let v0: String = (0..4)
+                    .map(|i| {
+                        if ((cur.val_a >> (3 - i)) & 1) != 0 {
+                            '▓'
+                        } else {
+                            '░'
+                        }
+                    })
+                    .collect();
+                let v1: String = (0..4)
+                    .map(|i| {
+                        if ((cur.val_b >> (3 - i)) & 1) != 0 {
+                            '▓'
+                        } else {
+                            '░'
+                        }
+                    })
+                    .collect();
+                let vo: String = (0..4)
+                    .map(|i| {
+                        if ((cur.result >> (3 - i)) & 1) != 0 {
+                            '█'
+                        } else {
+                            '░'
+                        }
+                    })
+                    .collect();
+                surf.draw_text(
+                    b.x + 2,
+                    b.y + 3,
+                    &take_chars(&format!("V0  {v0}"), max_w),
+                    Some(self.bit1_lut[34]),
+                    None,
+                    0,
+                );
+                surf.draw_text(
+                    b.x + 2,
+                    b.y + 4,
+                    &take_chars(&format!("V1  {v1}"), max_w),
+                    Some(self.bit0_lut[34]),
+                    None,
+                    0,
+                );
                 surf.draw_text(
                     b.x + 2,
                     b.y + 5,
                     &take_chars(&format!("RES {vo}"), max_w),
-                    Some(if p > 0.35 { self.bit1_lut[b1_max] } else { self.trace_lut[40] }),
+                    Some(if p > 0.35 {
+                        self.bit1_lut[b1_max]
+                    } else {
+                        self.trace_lut[40]
+                    }),
                     None,
                     if p > 0.35 { 1 } else { 0 },
                 );
@@ -1683,19 +2736,30 @@ impl Animation for PcbTracesAnim {
 
         if let Some(b) = layout.boxes.get("MEM") {
             let p = ic_pulse["MEM"];
-            let m_now = if phase >= 0.88 { &cur.mem_after } else { &cur.mem_before };
+            let m_now = if phase >= 0.88 {
+                &cur.mem_after
+            } else {
+                &cur.mem_before
+            };
             let max_w = (b.w - 3).max(0) as usize;
             if b.h >= 8 {
                 let we_on = res_prog >= 0.55;
                 surf.draw_text(
                     b.x + 2,
                     b.y + 1,
-                    &take_chars(&format!("A:0x0{} W{}", cur.rd, if we_on { '●' } else { '○' }), max_w),
-                    Some(if we_on { self.bit1_lut[b1_max] } else { self.ic_lut[24] }),
+                    &take_chars(
+                        &format!("A:0x0{} W{}", cur.rd, if we_on { '●' } else { '○' }),
+                        max_w,
+                    ),
+                    Some(if we_on {
+                        self.bit1_lut[b1_max]
+                    } else {
+                        self.ic_lut[24]
+                    }),
                     None,
                     if we_on { 1 } else { 2 },
                 );
-                for mi in 0..4 {
+                for (mi, &m_val) in m_now.iter().enumerate().take(4) {
                     let ry = b.y + 3 + mi as i32;
                     let hit = (mi == cur.rd) && (we_on || p > 0.35);
                     let mark = if hit { '▸' } else { '░' };
@@ -1703,30 +2767,49 @@ impl Animation for PcbTracesAnim {
                         b.x + 1,
                         ry,
                         mark,
-                        Some(if hit { self.bit1_lut[b1_max] } else { self.trace_lut[18] }),
+                        Some(if hit {
+                            self.bit1_lut[b1_max]
+                        } else {
+                            self.trace_lut[18]
+                        }),
                         if hit { 1 } else { 2 },
                     );
-                    let lbl = format!("M{mi} {:04b} {:X}", m_now[mi], m_now[mi]);
+                    let lbl = format!("M{mi} {:04b} {:X}", m_val, m_val);
                     surf.draw_text(
                         b.x + 3,
                         ry,
                         &take_chars(&lbl, (b.w - 4).max(0) as usize),
-                        Some(if hit { self.bit1_lut[b1_max] } else { self.ic_lut[28] }),
+                        Some(if hit {
+                            self.bit1_lut[b1_max]
+                        } else {
+                            self.ic_lut[28]
+                        }),
                         None,
                         if hit { 1 } else { 0 },
                     );
                 }
-                surf.draw_text(b.x + 2, b.y + 7, &take_chars("SRAM 4x4B", max_w), Some(self.ic_lut[18]), None, 2);
+                surf.draw_text(
+                    b.x + 2,
+                    b.y + 7,
+                    &take_chars("SRAM 4x4B", max_w),
+                    Some(self.ic_lut[18]),
+                    None,
+                    2,
+                );
             } else {
                 let limit = 3.min((b.h - 2).max(0) as usize);
-                for mi in 0..limit {
+                for (mi, &m_val) in m_now.iter().enumerate().take(limit) {
                     let ry = b.y + 1 + mi as i32;
                     let hit = (mi == cur.rd) && (res_prog >= 0.65 || p > 0.35);
                     surf.draw_text(
                         b.x + 2,
                         ry,
-                        &take_chars(&format!("{mi}:{:04b}", m_now[mi]), max_w),
-                        Some(if hit { self.bit1_lut[b1_max] } else { self.ic_lut[28] }),
+                        &take_chars(&format!("{mi}:{:04b}", m_val), max_w),
+                        Some(if hit {
+                            self.bit1_lut[b1_max]
+                        } else {
+                            self.ic_lut[28]
+                        }),
                         None,
                         if hit { 1 } else { 0 },
                     );
@@ -1742,7 +2825,11 @@ impl Animation for PcbTracesAnim {
                 b.x + 2,
                 b.y + 1,
                 &take_chars(&format!("PC:0x{:02X}", cur.pc), max_w),
-                Some(if hi { self.clk_lut[clk_max] } else { self.ic_lut[36] }),
+                Some(if hi {
+                    self.clk_lut[clk_max]
+                } else {
+                    self.ic_lut[36]
+                }),
                 None,
                 if hi { 1 } else { 0 },
             );
@@ -1754,7 +2841,11 @@ impl Animation for PcbTracesAnim {
                 };
                 for (bi, ch) in ibits.chars().take((b.w - 4).max(1) as usize).enumerate() {
                     let is_one = ch == '1';
-                    let base_lut = if bi < 3 { &self.clk_lut } else { &self.bit1_lut };
+                    let base_lut = if bi < 3 {
+                        &self.clk_lut
+                    } else {
+                        &self.bit1_lut
+                    };
                     let fg = if is_one && hi {
                         base_lut[base_lut.len() - 1]
                     } else if is_one {
@@ -1775,7 +2866,11 @@ impl Animation for PcbTracesAnim {
                     b.x + 2,
                     b.y + 3,
                     &take_chars(&format!("Q0:{} Q1:{}", cur.op, nxt.op), max_w),
-                    Some(if hi { self.trace_lut[36] } else { self.ic_lut[20] }),
+                    Some(if hi {
+                        self.trace_lut[36]
+                    } else {
+                        self.ic_lut[20]
+                    }),
                     None,
                     if hi { 0 } else { 2 },
                 );
@@ -1798,7 +2893,11 @@ impl Animation for PcbTracesAnim {
                 b.x + 2,
                 b.y + 1,
                 &take_chars(&asm, max_w),
-                Some(if hi { self.bit1_lut[b1_max] } else { self.ic_lut[38] }),
+                Some(if hi {
+                    self.bit1_lut[b1_max]
+                } else {
+                    self.ic_lut[38]
+                }),
                 None,
                 if hi { 1 } else { 0 },
             );
@@ -1807,7 +2906,11 @@ impl Animation for PcbTracesAnim {
                     b.x + 2,
                     b.y + 2,
                     &take_chars(&format!("OP:{:03b} WE:1 ALU:1", cur.op.code()), max_w),
-                    Some(if hi { self.clk_lut[40] } else { self.ic_lut[22] }),
+                    Some(if hi {
+                        self.clk_lut[40]
+                    } else {
+                        self.ic_lut[22]
+                    }),
                     None,
                     if hi { 0 } else { 2 },
                 );
@@ -1815,7 +2918,11 @@ impl Animation for PcbTracesAnim {
                     .rev()
                     .map(|i| {
                         if ((cur.inst_word >> i) & 1) != 0 {
-                            if hi { '▓' } else { '▒' }
+                            if hi {
+                                '▓'
+                            } else {
+                                '▒'
+                            }
                         } else {
                             '░'
                         }
@@ -1825,15 +2932,26 @@ impl Animation for PcbTracesAnim {
                     b.x + 2,
                     b.y + 3,
                     &take_chars(&format!("uOP {uop}"), max_w),
-                    Some(if hi { self.bit1_lut[38] } else { self.ic_lut[20] }),
+                    Some(if hi {
+                        self.bit1_lut[38]
+                    } else {
+                        self.ic_lut[20]
+                    }),
                     None,
                     if hi { 0 } else { 2 },
                 );
                 surf.draw_text(
                     b.x + 2,
                     b.y + 4,
-                    &take_chars(&format!("S1:R{} S2:R{} D:R{}", cur.rs1, cur.rs2, cur.rd), max_w),
-                    Some(if hi { self.trace_lut[40] } else { self.ic_lut[18] }),
+                    &take_chars(
+                        &format!("S1:R{} S2:R{} D:R{}", cur.rs1, cur.rs2, cur.rd),
+                        max_w,
+                    ),
+                    Some(if hi {
+                        self.trace_lut[40]
+                    } else {
+                        self.ic_lut[18]
+                    }),
                     None,
                     if hi { 0 } else { 2 },
                 );
@@ -1854,7 +2972,11 @@ impl Animation for PcbTracesAnim {
                     break;
                 }
                 let active = pval >= 0.0;
-                let filled = if active { (pval.clamp(0.0, 1.0) * 4.0) as usize } else { 0 };
+                let filled = if active {
+                    (pval.clamp(0.0, 1.0) * 4.0) as usize
+                } else {
+                    0
+                };
                 let mut bar = String::new();
                 for _ in 0..filled {
                     bar.push('█');
@@ -1869,7 +2991,11 @@ impl Animation for PcbTracesAnim {
                     b.x + 2,
                     ry,
                     &take_chars(&format!("{sname} {bar}"), max_w),
-                    Some(if active { self.bit1_lut[b1_max] } else { self.ic_lut[18] }),
+                    Some(if active {
+                        self.bit1_lut[b1_max]
+                    } else {
+                        self.ic_lut[18]
+                    }),
                     None,
                     if active { 1 } else { 2 },
                 );
@@ -1877,17 +3003,20 @@ impl Animation for PcbTracesAnim {
         }
 
         if let Some(b) = layout.boxes.get("REG") {
-            let regs_now = if phase >= 0.90 { &cur.regs_after } else { &cur.regs_before };
+            let regs_now = if phase >= 0.90 {
+                &cur.regs_after
+            } else {
+                &cur.regs_before
+            };
             let wb_flash = phase >= 0.88 || wb_prev >= 0.72;
             let wb_reg = if phase >= 0.88 { cur.rd } else { prv.rd };
             let step_y = if b.h >= 11 { 2 } else { 1 };
             let start_y = b.y + if b.h >= 11 { 2 } else { 1 };
-            for r_idx in 0..4 {
+            for (r_idx, &val) in regs_now.iter().enumerate().take(4) {
                 let ry = start_y + r_idx as i32 * step_y;
                 if ry >= b.y + b.h - 1 {
                     break;
                 }
-                let val = regs_now[r_idx];
                 let is_a = (0.0..0.48).contains(&op_prog) && r_idx == cur.rs1;
                 let is_b = (0.0..0.48).contains(&op_prog) && r_idx == cur.rs2;
                 let is_src = is_a || is_b;
@@ -1905,7 +3034,11 @@ impl Animation for PcbTracesAnim {
                     b.x + 1,
                     ry,
                     tag,
-                    Some(if is_src || is_wb { self.bit1_lut[b1_max] } else { self.ic_lut[16] }),
+                    Some(if is_src || is_wb {
+                        self.bit1_lut[b1_max]
+                    } else {
+                        self.ic_lut[16]
+                    }),
                     if is_src || is_wb { 1 } else { 2 },
                 );
                 surf.draw_text(
@@ -1929,7 +3062,11 @@ impl Animation for PcbTracesAnim {
                     }
                     let is_one = ch == '1';
                     let (fg, at) = if is_src || is_wb {
-                        if is_one { (self.bit1_lut[b1_max], 1) } else { (self.bit0_lut[34], 0) }
+                        if is_one {
+                            (self.bit1_lut[b1_max], 1)
+                        } else {
+                            (self.bit0_lut[34], 0)
+                        }
                     } else if is_one {
                         (self.bit1_lut[34], 0)
                     } else {
@@ -1938,12 +3075,24 @@ impl Animation for PcbTracesAnim {
                     surf.set_glyph(b.x + 5 + bi as i32, ry, ch, Some(fg), at);
                 }
                 if b.w >= 19 {
-                    let leds: String = (0..4).map(|i| if ((val >> (3 - i)) & 1) != 0 { '▓' } else { '░' }).collect();
+                    let leds: String = (0..4)
+                        .map(|i| {
+                            if ((val >> (3 - i)) & 1) != 0 {
+                                '▓'
+                            } else {
+                                '░'
+                            }
+                        })
+                        .collect();
                     surf.draw_text(
                         b.x + 10,
                         ry,
                         &leds,
-                        Some(if is_src || is_wb { self.trace_lut[40] } else { self.trace_lut[18] }),
+                        Some(if is_src || is_wb {
+                            self.trace_lut[40]
+                        } else {
+                            self.trace_lut[18]
+                        }),
                         None,
                         if is_src || is_wb { 0 } else { 2 },
                     );
@@ -1951,7 +3100,11 @@ impl Animation for PcbTracesAnim {
                         b.x + b.w - 4,
                         ry,
                         &format!("x{val:X}"),
-                        Some(if is_src || is_wb { self.trace_lut[42] } else { self.ic_lut[18] }),
+                        Some(if is_src || is_wb {
+                            self.trace_lut[42]
+                        } else {
+                            self.ic_lut[18]
+                        }),
                         None,
                         if is_src || is_wb { 0 } else { 2 },
                     );
@@ -1962,7 +3115,10 @@ impl Animation for PcbTracesAnim {
                 surf.draw_text(
                     b.x + 2,
                     b.y + b.h - 2,
-                    &take_chars(&format!("SP:0x{sp_val:02X}  WB:R{wb_reg}"), (b.w - 3).max(0) as usize),
+                    &take_chars(
+                        &format!("SP:0x{sp_val:02X}  WB:R{wb_reg}"),
+                        (b.w - 3).max(0) as usize,
+                    ),
                     Some(self.ic_lut[20]),
                     None,
                     2,
@@ -1989,7 +3145,11 @@ impl Animation for PcbTracesAnim {
             ax + if aw >= 20 { 6 } else { 4 },
             ay + 2,
             &op_label,
-            Some(if alu_active { self.alu_lut[alu_max] } else { self.alu_lut[32] }),
+            Some(if alu_active {
+                self.alu_lut[alu_max]
+            } else {
+                self.alu_lut[32]
+            }),
             None,
             if alu_active { 1 } else { 0 },
         );
@@ -2011,8 +3171,20 @@ impl Animation for PcbTracesAnim {
                 } else {
                     self.bit0_lut[22]
                 };
-                let at_a = if a_one && alu_active { 1 } else if a_one { 0 } else { 2 };
-                surf.set_glyph(slice_x + 2 + bi as i32 * 2, ay + 3, a_bits[bi], Some(fg_a), at_a);
+                let at_a = if a_one && alu_active {
+                    1
+                } else if a_one {
+                    0
+                } else {
+                    2
+                };
+                surf.set_glyph(
+                    slice_x + 2 + bi as i32 * 2,
+                    ay + 3,
+                    a_bits[bi],
+                    Some(fg_a),
+                    at_a,
+                );
 
                 let fg_b = if b_one && (alu_active || op_prog > 0.6) {
                     self.bit1_lut[b1_max]
@@ -2021,8 +3193,20 @@ impl Animation for PcbTracesAnim {
                 } else {
                     self.bit0_lut[22]
                 };
-                let at_b = if b_one && alu_active { 1 } else if b_one { 0 } else { 2 };
-                surf.set_glyph(slice_x + 2 + bi as i32 * 2, ay + ah - 4, b_bits[bi], Some(fg_b), at_b);
+                let at_b = if b_one && alu_active {
+                    1
+                } else if b_one {
+                    0
+                } else {
+                    2
+                };
+                surf.set_glyph(
+                    slice_x + 2 + bi as i32 * 2,
+                    ay + ah - 4,
+                    b_bits[bi],
+                    Some(fg_b),
+                    at_b,
+                );
             }
 
             let ripple_col: i32 = if alu_active {
@@ -2041,7 +3225,11 @@ impl Animation for PcbTracesAnim {
                         gx,
                         gate_y,
                         op_ch,
-                        Some(if g_hit { self.alu_lut[alu_max] } else { self.trace_lut[24] }),
+                        Some(if g_hit {
+                            self.alu_lut[alu_max]
+                        } else {
+                            self.trace_lut[24]
+                        }),
                         if g_hit { 1 } else { 2 },
                     );
                     if bi < 3 {
@@ -2051,7 +3239,11 @@ impl Animation for PcbTracesAnim {
                             gx + 1,
                             gate_y,
                             if c_bit != 0 { '←' } else { '·' },
-                            Some(if c_hit { self.bit1_lut[b1_max] } else { self.ic_lut[16] }),
+                            Some(if c_hit {
+                                self.bit1_lut[b1_max]
+                            } else {
+                                self.ic_lut[16]
+                            }),
                             if c_hit { 1 } else { 2 },
                         );
                     }
@@ -2062,22 +3254,36 @@ impl Animation for PcbTracesAnim {
                 slice_x,
                 mid_y,
                 "=",
-                Some(if alu_active { self.alu_lut[38] } else { self.ic_lut[20] }),
+                Some(if alu_active {
+                    self.alu_lut[38]
+                } else {
+                    self.ic_lut[20]
+                }),
                 None,
                 if alu_active { 1 } else { 0 },
             );
-            for bi in 0..4 {
+            for (bi, &r_bit) in r_bits.iter().enumerate().take(4) {
                 let rx = slice_x + 2 + bi as i32 * 2;
                 let r_idx = 3 - bi as i32;
-                let r_one = r_bits[bi] == '1';
+                let r_one = r_bit == '1';
                 if alu_active && r_idx == ripple_col {
-                    surf.set_glyph(rx, mid_y, if r_one { '█' } else { '▒' }, Some(self.alu_lut[alu_max]), 1);
+                    surf.set_glyph(
+                        rx,
+                        mid_y,
+                        if r_one { '█' } else { '▒' },
+                        Some(self.alu_lut[alu_max]),
+                        1,
+                    );
                 } else if (alu_active && r_idx < ripple_col) || res_prog >= 0.0 {
                     surf.set_glyph(
                         rx,
                         mid_y,
-                        r_bits[bi],
-                        Some(if r_one { self.bit1_lut[b1_max] } else { self.bit0_lut[32] }),
+                        r_bit,
+                        Some(if r_one {
+                            self.bit1_lut[b1_max]
+                        } else {
+                            self.bit0_lut[32]
+                        }),
                         if r_one { 1 } else { 0 },
                     );
                 } else {
@@ -2088,13 +3294,22 @@ impl Animation for PcbTracesAnim {
             let flags_y = ay + ah - 3;
             if slice_x + 11 < ax + aw - 2 {
                 let mut fx = slice_x;
-                for (fch, fv) in [('Z', cur.zero), ('N', cur.neg), ('C', cur.carry), ('V', cur.ovf)] {
+                for (fch, fv) in [
+                    ('Z', cur.zero),
+                    ('N', cur.neg),
+                    ('C', cur.carry),
+                    ('V', cur.ovf),
+                ] {
                     let f_hi = fv == 1 && (alu_active || res_prog >= 0.0);
                     surf.draw_text(
                         fx,
                         flags_y,
                         &format!("{fch}{fv}"),
-                        Some(if f_hi { self.bit1_lut[b1_max] } else { self.ic_lut[18] }),
+                        Some(if f_hi {
+                            self.bit1_lut[b1_max]
+                        } else {
+                            self.ic_lut[18]
+                        }),
                         None,
                         if f_hi { 1 } else { 2 },
                     );
@@ -2134,7 +3349,14 @@ impl Animation for PcbTracesAnim {
                 let rtok = format!("-> {:04b}", cur.result);
                 if let Some(byte_pos) = telem.find(&rtok) {
                     let char_off = telem[..byte_pos].chars().count() as i32;
-                    surf.draw_text(tx + char_off, ry, &rtok, Some(self.bit1_lut[b1_max]), None, 1);
+                    surf.draw_text(
+                        tx + char_off,
+                        ry,
+                        &rtok,
+                        Some(self.bit1_lut[b1_max]),
+                        None,
+                        1,
+                    );
                 }
             }
         }
