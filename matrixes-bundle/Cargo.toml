@@ -3,7 +3,7 @@ name = "matrixes-bundle"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "60 FPS ANSI & Ratatui Matrix-inspired digital rain and shader terminal animations."
+description = "60 FPS ANSI & Ratatui digital rain, hex, circuit trace, and telemetry terminal animations."
 
 [[bin]]
 name = "matrixes-anim"
