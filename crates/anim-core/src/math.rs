@@ -1,5 +1,26 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Period after which integer animation ticks wrap (~12 days): keeps (t*rate) and downstream arithmetic far from i32 overflow.
+pub const TICK_PERIOD: f64 = 1_048_576.0;
+
+/// Overflow-safe integer tick: `(t.rem_euclid(TICK_PERIOD) * rate) as i32`; returns 0 for non-finite `t`.
+///
+/// Combine results with `wrapping_add` / `wrapping_mul`. Out-of-range products saturate
+/// (Rust float->int casts never panic) and a NaN product (e.g. non-finite `rate`) yields 0.
+#[inline]
+#[must_use]
+pub fn tick(t: f64, rate: f64) -> i32 {
+    if !t.is_finite() {
+        return 0;
+    }
+    let p = t.rem_euclid(TICK_PERIOD) * rate;
+    if p.is_finite() {
+        p as i32
+    } else {
+        0
+    }
+}
+
 pub const SHADE_BLOCKS: [char; 5] = [' ', '░', '▒', '▓', '█'];
 pub const SPARKLE_GLYPHS: [char; 6] = ['·', '.', '+', '*', '✧', '✦'];
 
@@ -140,5 +161,54 @@ impl Rng64 {
             return 0;
         }
         (self.next_u64() as usize) % len
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tick_small_t_matches_plain_cast() {
+        assert_eq!(tick(0.0, 10.0), 0);
+        assert_eq!(tick(1.25, 8.0), 10);
+        assert_eq!(tick(123.9, 1.0), 123);
+    }
+
+    #[test]
+    fn tick_large_t_wraps_and_stays_bounded() {
+        for &t in &[1e7, 1e9, 1e12, 1e15, 1e300, f64::MAX] {
+            let v = tick(t, 60.0);
+            assert!(
+                (0..=(TICK_PERIOD * 60.0) as i32).contains(&v),
+                "t={t} v={v}"
+            );
+            // downstream combination must not overflow when wrapping ops are used
+            let _ = v.wrapping_mul(1_000_003).wrapping_add(i32::MAX);
+        }
+        assert_eq!(tick(TICK_PERIOD + 2.0, 3.0), 6);
+    }
+
+    #[test]
+    fn tick_negative_t_is_non_negative() {
+        assert_eq!(tick(-1.0, 1.0), (TICK_PERIOD - 1.0) as i32);
+        for &t in &[-0.5, -1e9, -1e300, f64::MIN] {
+            assert!(tick(t, 10.0) >= 0, "t={t}");
+        }
+    }
+
+    #[test]
+    fn tick_non_finite_is_zero() {
+        assert_eq!(tick(f64::NAN, 10.0), 0);
+        assert_eq!(tick(f64::INFINITY, 10.0), 0);
+        assert_eq!(tick(f64::NEG_INFINITY, 10.0), 0);
+        assert_eq!(tick(5.0, f64::NAN), 0);
+        assert_eq!(tick(5.0, f64::INFINITY), 0);
+    }
+
+    #[test]
+    fn tick_huge_rate_saturates_without_panic() {
+        assert_eq!(tick(1000.0, 1e300), i32::MAX);
+        assert_eq!(tick(1000.0, -1e300), i32::MIN);
     }
 }
