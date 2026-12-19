@@ -4,6 +4,10 @@ members = [
     "crates/anim-core",
     "christmas-bundle",
     "engineering-bundle",
+    "food-bundle",
+    "cats-bundle",
+    "matrixes-bundle",
+    "gameplay-bundle",
 ]
 resolver = "2"
 
@@ -22,6 +26,10 @@ libc = "0.2"
 anim-core = { path = "crates/anim-core" }
 christmas-bundle = { path = "christmas-bundle" }
 engineering-bundle = { path = "engineering-bundle" }
+food-bundle = { path = "food-bundle" }
+cats-bundle = { path = "cats-bundle" }
+matrixes-bundle = { path = "matrixes-bundle" }
+gameplay-bundle = { path = "gameplay-bundle" }
 
 [package]
 name = "anim-studio"
@@ -38,6 +46,10 @@ path = "src/main.rs"
 anim-core.workspace = true
 christmas-bundle.workspace = true
 engineering-bundle.workspace = true
+food-bundle.workspace = true
+cats-bundle.workspace = true
+matrixes-bundle.workspace = true
+gameplay-bundle.workspace = true
 
 [dev-dependencies]
 ratatui.workspace = true

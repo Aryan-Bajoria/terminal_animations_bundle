@@ -1,0 +1,18 @@
+[package]
+name = "cats-bundle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "60 FPS ANSI & Ratatui cat-themed terminal animations."
+
+[[bin]]
+name = "cats-anim"
+path = "src/main.rs"
+
+[[bin]]
+name = "cats-bundle"
+path = "src/bin/cats_bundle.rs"
+
+[dependencies]
+anim-core.workspace = true
+crossterm.workspace = true

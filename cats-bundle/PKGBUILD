@@ -1,0 +1,33 @@
+# Maintainer: Cats Bundle Contributors
+pkgname=cats-bundle
+pkgver=0.2.0
+pkgrel=1
+pkgdesc="60 FPS ANSI & Ratatui cat-themed terminal animations over a transparent native background"
+arch=('x86_64' 'aarch64')
+url="https://github.com/Aryan-Bajoria/terminal_animations_bundle"
+license=('MIT')
+depends=('gcc-libs')
+makedepends=('cargo')
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+    cd "$srcdir/$pkgname-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+    cd "$srcdir/$pkgname-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo build --frozen --release -p cats-bundle
+}
+
+package() {
+    cd "$srcdir/$pkgname-$pkgver"
+    install -Dm755 "target/release/cats-anim" "$pkgdir/usr/bin/cats-anim"
+    install -Dm755 "target/release/cats-bundle" "$pkgdir/usr/bin/cats-bundle"
+    install -Dm644 "cats-bundle/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 "cats-bundle/README.md" "$pkgdir/usr/share/doc/$pkgname/README.md"
+}

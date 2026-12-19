@@ -1,0 +1,18 @@
+[package]
+name = "gameplay-bundle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "60 FPS ANSI & Ratatui arcade and retro gameplay terminal animations."
+
+[[bin]]
+name = "gameplay-anim"
+path = "src/main.rs"
+
+[[bin]]
+name = "gameplay-bundle"
+path = "src/bin/gameplay_bundle.rs"
+
+[dependencies]
+anim-core.workspace = true
+crossterm.workspace = true

@@ -1,0 +1,18 @@
+[package]
+name = "matrixes-bundle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "60 FPS ANSI & Ratatui Matrix-inspired digital rain and shader terminal animations."
+
+[[bin]]
+name = "matrixes-anim"
+path = "src/main.rs"
+
+[[bin]]
+name = "matrixes-bundle"
+path = "src/bin/matrixes_bundle.rs"
+
+[dependencies]
+anim-core.workspace = true
+crossterm.workspace = true

@@ -1,0 +1,33 @@
+# Maintainer: Gameplay Bundle Contributors
+pkgname=gameplay-bundle
+pkgver=0.2.0
+pkgrel=1
+pkgdesc="60 FPS ANSI & Ratatui gameplay terminal animations over a transparent native background"
+arch=('x86_64' 'aarch64')
+url="https://github.com/Aryan-Bajoria/terminal_animations_bundle"
+license=('MIT')
+depends=('gcc-libs')
+makedepends=('cargo')
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+    cd "$srcdir/$pkgname-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+    cd "$srcdir/$pkgname-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo build --frozen --release -p gameplay-bundle
+}
+
+package() {
+    cd "$srcdir/$pkgname-$pkgver"
+    install -Dm755 "target/release/gameplay-anim" "$pkgdir/usr/bin/gameplay-anim"
+    install -Dm755 "target/release/gameplay-bundle" "$pkgdir/usr/bin/gameplay-bundle"
+    install -Dm644 "gameplay-bundle/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 "gameplay-bundle/README.md" "$pkgdir/usr/share/doc/$pkgname/README.md"
+}
