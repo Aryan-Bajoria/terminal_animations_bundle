@@ -4,8 +4,8 @@
 Runs:
 1. Cargo workspace release build & Rust integration tests (`surface_audit` + Ratatui TUI tests).
 2. Packaging checks (`bash -n PKGBUILD` and `tomllib` on Cargo manifests).
-3. `--list` CLI checks for `xmas-anim`, `eng-anim`, and `anim-studio`.
-4. Real PTY hygiene & terminal restoration checks on all 11 animations
+3. `--list` CLI checks for `xmas-anim`, `eng-anim`, `food-anim`, `cats-anim`, `matrixes-anim`, `gameplay-anim`, and `anim-studio`.
+4. Real PTY hygiene & terminal restoration checks on all 35 animations
    (DEC Mode 2026 bracketing, `?1049l`, `?25h`, `?7h`, SGR reset, exit code 0).
 5. Native 3D wind tunnel (`airflow`) frame sizes and Kitty image cleanup over a Kitty PTY.
 """
@@ -40,6 +40,30 @@ BUNDLES = (
         "bin": TARGET_RELEASE / "eng-anim",
         "label": "engineering_bundle",
         "slugs": ("gears", "circuit", "airflow", "scope", "truss"),
+    },
+    {
+        "dir": ROOT / "food-bundle",
+        "bin": TARGET_RELEASE / "food-anim",
+        "label": "food_bundle",
+        "slugs": ("ramen", "skillet", "pourover", "sushi", "popcorn", "pizza"),
+    },
+    {
+        "dir": ROOT / "cats-bundle",
+        "bin": TARGET_RELEASE / "cats-anim",
+        "label": "cats_bundle",
+        "slugs": ("napper", "laser", "loaf", "ambush", "fishbowl", "yarn"),
+    },
+    {
+        "dir": ROOT / "matrixes-bundle",
+        "bin": TARGET_RELEASE / "matrixes-anim",
+        "label": "matrixes_bundle",
+        "slugs": ("binary", "hexdump", "dotrain", "traces", "plasma", "radar"),
+    },
+    {
+        "dir": ROOT / "gameplay-bundle",
+        "bin": TARGET_RELEASE / "gameplay-anim",
+        "label": "gameplay_bundle",
+        "slugs": ("dungeon", "warp", "polygon", "sand", "life", "defense"),
     },
 )
 
@@ -185,13 +209,17 @@ def main() -> int:
         print(test_res.stderr.strip())
         failures += 1
     else:
-        print("[PASS] cargo test --workspace --release (11-animation 100x32 surface audit + Ratatui Studio tests)")
+        print("[PASS] cargo test --workspace --release (35-animation 100x32 surface audit + Ratatui Studio tests)")
 
     for manifest in (
         ROOT / "Cargo.toml",
         ROOT / "crates" / "anim-core" / "Cargo.toml",
         ROOT / "christmas-bundle" / "Cargo.toml",
         ROOT / "engineering-bundle" / "Cargo.toml",
+        ROOT / "food-bundle" / "Cargo.toml",
+        ROOT / "cats-bundle" / "Cargo.toml",
+        ROOT / "matrixes-bundle" / "Cargo.toml",
+        ROOT / "gameplay-bundle" / "Cargo.toml",
     ):
         try:
             import tomllib
@@ -214,11 +242,12 @@ def main() -> int:
 
     print("\n== 2. CLI & PTY Hygiene Audits (Ratatui + DEC-2026) ==")
     studio_res = subprocess.run([str(TARGET_RELEASE / "anim-studio"), "--list"], capture_output=True, text=True)
-    if studio_res.returncode != 0 or "tree" not in studio_res.stdout or "airflow" not in studio_res.stdout:
+    expected_studio_slugs = ("tree", "airflow", "ramen", "napper", "binary", "dungeon")
+    if studio_res.returncode != 0 or any(s not in studio_res.stdout for s in expected_studio_slugs):
         print(f"[FAIL] anim-studio --list: {studio_res.stderr.strip()}")
         failures += 1
     else:
-        print("[PASS] anim-studio --list (11 animations)")
+        print("[PASS] anim-studio --list (35 animations)")
 
     for bundle in BUNDLES:
         bin_path: Path = bundle["bin"]

@@ -5,11 +5,15 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
 [![60 FPS ANSI](https://img.shields.io/badge/render-60%20FPS%20DEC--2026-brightgreen.svg)](#architecture)
 
-A compiled Rust workspace of **11** flicker-free, **60 FPS** ANSI terminal animations powered by a **Ratatui Animation Studio TUI** (`anim-studio`, `xmas-anim`, `eng-anim`)—combining living character art, selective shaded blocks (`░ ▒ ▓ █`), directional ASCII/Unicode contours, `2×4` Braille traces, and native Kitty pixel graphics over a **native transparent terminal background** (`Color::Reset`).
+A compiled Rust workspace of **35** flicker-free, **60 FPS** ANSI terminal animations powered by a **Ratatui Animation Studio TUI** (`anim-studio`, `xmas-anim`, `eng-anim`, `food-anim`, `cats-anim`, `matrixes-anim`, `gameplay-anim`)—combining living character art, selective shaded blocks (`░ ▒ ▓ █`), directional ASCII/Unicode contours, `2×4` Braille traces, and native Kitty pixel graphics over a **native transparent terminal background** (`Color::Reset`).
 
-- **`anim-studio`** — Unified Ratatui studio across **all 11 animations** with bundle filter tabs
+- **`anim-studio`** — Unified Ratatui studio across **all 35 animations** with adaptive bundle filter tabs
 - **[`christmas-bundle`](christmas-bundle/README.md)** (`xmas-anim` / `christmas-bundle`) — 6 festive Christmas animations
 - **[`engineering-bundle`](engineering-bundle/README.md)** (`eng-anim` / `engineering-bundle`) — 5 mechanical, electrical, aerospace, signal, and structural engineering simulations
+- **[`food-bundle`](food-bundle/README.md)** (`food-anim` / `food-bundle`) — 6 culinary and kitchen animations
+- **[`cats-bundle`](cats-bundle/README.md)** (`cats-anim` / `cats-bundle`) — 6 playful feline animations
+- **[`matrixes-bundle`](matrixes-bundle/README.md)** (`matrixes-anim` / `matrixes-bundle`) — 6 digital rain, circuit trace, wave plasma, and radar animations
+- **[`gameplay-bundle`](gameplay-bundle/README.md)** (`gameplay-anim` / `gameplay-bundle`) — 6 autonomous retro arcade & cellular simulation animations
 
 ---
 
@@ -18,7 +22,7 @@ A compiled Rust workspace of **11** flicker-free, **60 FPS** ANSI terminal anima
 Build and run directly with Cargo:
 
 ```bash
-# Unified Ratatui Animation Studio (all 11 animations, live preview + palette swatches)
+# Unified Ratatui Animation Studio (all 35 animations, live preview + palette swatches)
 cargo run --release --bin anim-studio
 
 # Christmas Bundle — Ratatui Studio or direct launch
@@ -28,6 +32,22 @@ cargo run --release --bin xmas-anim -- tree --palette frost
 # Engineering Bundle — Ratatui Studio or direct launch
 cargo run --release --bin eng-anim
 cargo run --release --bin eng-anim -- gears --palette brass
+
+# Food Bundle — Ratatui Studio or direct launch
+cargo run --release --bin food-anim
+cargo run --release --bin food-anim -- ramen
+
+# Cats Bundle — Ratatui Studio or direct launch
+cargo run --release --bin cats-anim
+cargo run --release --bin cats-anim -- napper
+
+# Matrixes Bundle — Ratatui Studio or direct launch
+cargo run --release --bin matrixes-anim
+cargo run --release --bin matrixes-anim -- binary
+
+# Gameplay Bundle — Ratatui Studio or direct launch
+cargo run --release --bin gameplay-anim
+cargo run --release --bin gameplay-anim -- dungeon
 ```
 
 ### Install Locally via Cargo
@@ -36,10 +56,18 @@ cargo run --release --bin eng-anim -- gears --palette brass
 cargo install --path .
 cargo install --path christmas-bundle
 cargo install --path engineering-bundle
+cargo install --path food-bundle
+cargo install --path cats-bundle
+cargo install --path matrixes-bundle
+cargo install --path gameplay-bundle
 
-anim-studio   # unified 11-animation Ratatui Studio
-xmas-anim     # Christmas Ratatui Studio
-eng-anim      # Engineering Ratatui Studio
+anim-studio     # unified 35-animation Ratatui Studio
+xmas-anim       # Christmas Ratatui Studio
+eng-anim        # Engineering Ratatui Studio
+food-anim       # Food Ratatui Studio
+cats-anim       # Cats Ratatui Studio
+matrixes-anim   # Matrixes Ratatui Studio
+gameplay-anim   # Gameplay Ratatui Studio
 ```
 
 ### Arch Linux (`makepkg` / AUR)
@@ -49,6 +77,10 @@ Each bundle includes a Cargo `PKGBUILD`:
 ```bash
 makepkg -p christmas-bundle/PKGBUILD -si
 makepkg -p engineering-bundle/PKGBUILD -si
+makepkg -p food-bundle/PKGBUILD -si
+makepkg -p cats-bundle/PKGBUILD -si
+makepkg -p matrixes-bundle/PKGBUILD -si
+makepkg -p gameplay-bundle/PKGBUILD -si
 ```
 
 ---
@@ -76,14 +108,58 @@ makepkg -p engineering-bundle/PKGBUILD -si
 | `scope` | Phosphor Lissajous & Harmonic Oscilloscope | ANSI Braille + Character Art | `phosphor`, `amber`, `ice` |
 | `truss` | Structural Bridge Truss & Load-Path Stress | ANSI Character Art + Shaded Blocks | `fea`, `blueprint`, `monolith` |
 
+### Food Bundle (`food-bundle` / `food-anim`)
+
+| Slug | Title | Description |
+| :--- | :--- | :--- |
+| `ramen` | Ramen Steam & Slurp | Noodle bowl with rising dissipating steam wisps and chopsticks lifting noodles |
+| `skillet` | Sizzling Skillet | Cast-iron pan with outward popping grease sparks and heat shimmer |
+| `pourover` | Coffee Pour-Over | Carafe steadily filling with dripping dark brew from a cone filter |
+| `sushi` | Conveyor Belt Sushi | Horizontal ticker of nigiri, maki rolls, and tamago gliding across a track |
+| `popcorn` | Popcorn Popper | Kernels popping upward in parabolic arcs into fluffy bursts |
+| `pizza` | Pizza Oven Flicker | Brick oven arch with roaring foreground flames and a rotating pizza on a peel |
+
+### Cats Bundle (`cats-bundle` / `cats-anim`)
+
+| Slug | Title | Description |
+| :--- | :--- | :--- |
+| `napper` | Keyboard Napper | Curled-up cat sleeping on a stylized keyboard with breathing cycle and drifting `z`/`Z` |
+| `laser` | Laser Pointer Chase | Bright red dot darting across the floor while a silhouette cat dashes and pounces |
+| `loaf` | Tail-Swish Loaf | Front-facing cat loaf blinking periodically while its tail swishes side to side |
+| `ambush` | Box Ambush | Cardboard box with glowing eyes, hooked paws, and sudden ambush pounces |
+| `fishbowl` | Fishbowl Watch | Cat in profile tracking a tiny fish swimming figure-eight loops in a bubbling bowl |
+| `yarn` | Yarn Ball Unravel | Cat batting a yarn ball across the screen, leaving trailing wiggly thread |
+
+### Matrixes Bundle (`matrixes-bundle` / `matrixes-anim`)
+
+| Slug | Title | Description |
+| :--- | :--- | :--- |
+| `binary` | Binary Cascade | Falling `0`/`1` columns with bright leading heads and parallax speeds |
+| `hexdump` | Hexadecimal Memory Dump | Scrolling hex address columns locking onto and repairing corrupted blocks |
+| `dotrain` | Braille Rain | High-resolution Unicode Braille (`U+2800`–`U+28FF`) digital waterfalls and bottom ripples |
+| `traces` | Circuit Board Trace | Orthogonal glowing pulses expanding from a central CPU node to light terminal nodes |
+| `plasma` | ASCII Plasma & Wave Interference | Full-screen multi-sine interference grid with shifting density ramps |
+| `radar` | Telemetry Radar Sweep | Rotating coordinate radar beam revealing decaying target blips |
+
+### Gameplay Bundle (`gameplay-bundle` / `gameplay-anim`)
+
+| Slug | Title | Description |
+| :--- | :--- | :--- |
+| `dungeon` | Zero-Player Dungeon Crawler | Autonomous `@` adventurer exploring a procedural maze, battling enemies, and collecting `*` |
+| `warp` | Starfield Warp & Dogfight | Streaming first-person stars with banking fighter ships firing dashed laser bolts |
+| `polygon` | Bouncing Wireframe Polygon | Rotating 3D wireframe polyhedron bouncing off terminal walls and shifting colors |
+| `sand` | Gravity Sand & Falling Powder | Cellular automata with pouring sand, water, and fire interacting around obstacles |
+| `life` | Cellular Life Automaton | Conway's Game of Life with age-graded color gradients and clean re-seeding |
+| `defense` | Tower Defense Micro-Loop | Winding path with marching waves intercepted by automated turrets (`T`) |
+
 ---
 
 ## CLI & Ratatui Animation Studio Controls
 
-All three binaries (`anim-studio`, `xmas-anim`, `eng-anim`) share a unified `clap` CLI:
+All seven binaries (`anim-studio`, `xmas-anim`, `eng-anim`, `food-anim`, `cats-anim`, `matrixes-anim`, `gameplay-anim`) share a unified `clap` CLI:
 
 ```bash
-anim-studio --list                          # list all slugs, modalities, and palettes
+anim-studio --list                          # list all 35 slugs, modalities, and palettes
 xmas-anim bauble --palette emerald          # run a specific animation & palette
 eng-anim --shuffle --interval 15            # cycle all animations in the bundle
 anim-studio --random --duration 20          # pick one animation at random
@@ -96,7 +172,7 @@ NO_COLOR=1 eng-anim scope --fps 60          # pure monochrome glyph/intensity mo
 | :--- | :--- |
 | `↑` / `↓`, `j` / `k`, `1`–`9` | Select animation (live 60 FPS split-pane preview) |
 | `←` / `→`, `p` | Cycle palette with live OKLab color swatch preview |
-| `Tab` | Switch bundle tab (`All`, `Christmas`, `Engineering` in `anim-studio`) |
+| `Tab` | Switch bundle tab (`All`, `Christmas`, `Engineering`, `Food`, `Cats`, `Matrixes`, `Gameplay` in `anim-studio`) |
 | `/` | Filter animations by slug, title, or modality |
 | `Enter` / `f` | Toggle borderless Fullscreen mode |
 | `Space` | Pause / resume animation |

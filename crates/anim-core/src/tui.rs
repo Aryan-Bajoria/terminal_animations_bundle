@@ -99,6 +99,57 @@ pub enum StudioMode {
     Fullscreen,
 }
 
+fn tabs_total_width(titles: &[Line<'_>]) -> usize {
+    titles.iter().map(|l| l.width() + 2).sum::<usize>() + titles.len().saturating_sub(1)
+}
+
+fn tab_window_width(titles: &[Line<'_>], start: usize, end: usize, total: usize) -> usize {
+    let left_ind = usize::from(start > 0);
+    let right_ind = usize::from(end < total);
+    left_ind + tabs_total_width(&titles[start..end]) + right_ind
+}
+
+fn select_tab_window(
+    full_titles: &[Line<'static>],
+    compact_titles: &[Line<'static>],
+    active_tab: usize,
+    avail_w: usize,
+) -> (usize, usize, bool) {
+    if tabs_total_width(full_titles) <= avail_w {
+        return (0, full_titles.len(), false);
+    }
+    if tabs_total_width(compact_titles) <= avail_w {
+        return (0, compact_titles.len(), true);
+    }
+    let total = compact_titles.len();
+    let active = active_tab.min(total.saturating_sub(1));
+    let mut start = active;
+    let mut end = active + 1;
+    let mut prefer_right = true;
+    loop {
+        let can_right =
+            end < total && tab_window_width(compact_titles, start, end + 1, total) <= avail_w;
+        let can_left =
+            start > 0 && tab_window_width(compact_titles, start - 1, end, total) <= avail_w;
+        if !can_right && !can_left {
+            break;
+        }
+        if prefer_right {
+            if can_right {
+                end += 1;
+            } else if can_left {
+                start -= 1;
+            }
+        } else if can_left {
+            start -= 1;
+        } else if can_right {
+            end += 1;
+        }
+        prefer_right = !prefer_right;
+    }
+    (start, end, true)
+}
+
 fn capitalize_label(s: &str) -> String {
     let mut chars = s.chars();
     match chars.next() {
@@ -375,29 +426,22 @@ impl<'a> StudioState<'a> {
         frame.render_widget(block, area);
 
         let multi_bundle = self.has_multi_bundle();
-        let tab_titles: Vec<Line<'static>> = if multi_bundle {
-            let mut titles = Vec::with_capacity(self.bundle_tabs.len() + 1);
-            titles.push(Line::from(format!("All ({})", self.entries.len())));
-            for &bundle in &self.bundle_tabs {
-                let count = self.entries.iter().filter(|e| e.bundle == bundle).count();
-                titles.push(Line::from(format!(
-                    "{} ({})",
-                    capitalize_label(bundle),
-                    count
-                )));
-            }
-            titles
-        } else {
-            Vec::new()
-        };
-
-        let left_width: u16 = if multi_bundle {
-            let tabs_w: usize = tab_titles.iter().map(|l| l.width() + 2).sum::<usize>()
-                + tab_titles.len().saturating_sub(1);
-            tabs_w as u16
-        } else {
-            14
-        };
+        let (full_titles, compact_titles): (Vec<Line<'static>>, Vec<Line<'static>>) =
+            if multi_bundle {
+                let mut full = Vec::with_capacity(self.bundle_tabs.len() + 1);
+                let mut compact = Vec::with_capacity(self.bundle_tabs.len() + 1);
+                full.push(Line::from(format!("All ({})", self.entries.len())));
+                compact.push(Line::from(format!("All {}", self.entries.len())));
+                for &bundle in &self.bundle_tabs {
+                    let count = self.entries.iter().filter(|e| e.bundle == bundle).count();
+                    let label = capitalize_label(bundle);
+                    full.push(Line::from(format!("{label} ({count})")));
+                    compact.push(Line::from(format!("{label} {count}")));
+                }
+                (full, compact)
+            } else {
+                (Vec::new(), Vec::new())
+            };
 
         let status_txt = format!(
             "{:.0} FPS │ {:.1}ms {}",
@@ -406,6 +450,37 @@ impl<'a> StudioState<'a> {
             if self.paused { "⏸" } else { "●" }
         );
         let status_w = (status_txt.chars().count() as u16).max(18);
+        let min_search_w: u16 = 16;
+        let avail_w = inner.width.saturating_sub(status_w + min_search_w);
+
+        let tab_layout = if multi_bundle {
+            let (start, end, use_compact) = select_tab_window(
+                &full_titles,
+                &compact_titles,
+                self.active_tab,
+                avail_w as usize,
+            );
+            let source = if use_compact {
+                &compact_titles
+            } else {
+                &full_titles
+            };
+            let total = source.len();
+            let has_left = start > 0;
+            let has_right = end < total;
+            let natural_w = tab_window_width(source, start, end, total) as u16;
+            let left_width = natural_w.min(inner.width.saturating_sub(status_w));
+            let visible = source[start..end].to_vec();
+            let selected = self
+                .active_tab
+                .saturating_sub(start)
+                .min(visible.len().saturating_sub(1));
+            Some((visible, selected, has_left, has_right, left_width))
+        } else {
+            None
+        };
+
+        let left_width: u16 = tab_layout.as_ref().map(|(_, _, _, _, w)| *w).unwrap_or(14);
 
         let chunks = Layout::default()
             .direction(Direction::Horizontal)
@@ -416,17 +491,46 @@ impl<'a> StudioState<'a> {
             ])
             .split(inner);
 
-        if multi_bundle {
-            let tabs = Tabs::new(tab_titles)
-                .select(self.active_tab)
+        if let Some((visible_titles, selected, has_left, has_right, _)) = tab_layout {
+            let mut constraints = Vec::with_capacity(3);
+            if has_left {
+                constraints.push(Constraint::Length(1));
+            }
+            constraints.push(Constraint::Min(0));
+            if has_right {
+                constraints.push(Constraint::Length(1));
+            }
+            let tab_chunks = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints(constraints)
+                .split(chunks[0]);
+
+            let mut idx = 0;
+            if has_left {
+                frame.render_widget(
+                    Paragraph::new("‹").style(Style::default().fg(Color::DarkGray)),
+                    tab_chunks[idx],
+                );
+                idx += 1;
+            }
+            let tabs = Tabs::new(visible_titles)
+                .select(selected)
                 .style(Style::default().fg(Color::DarkGray))
                 .highlight_style(
                     Style::default()
                         .fg(Color::Yellow)
                         .add_modifier(Modifier::BOLD),
                 )
+                .padding(" ", " ")
                 .divider("│");
-            frame.render_widget(tabs, chunks[0]);
+            frame.render_widget(tabs, tab_chunks[idx]);
+            idx += 1;
+            if has_right {
+                frame.render_widget(
+                    Paragraph::new("›").style(Style::default().fg(Color::DarkGray)),
+                    tab_chunks[idx],
+                );
+            }
         } else {
             let badge = Paragraph::new(format!(" {} animations", self.entries.len()))
                 .style(Style::default().fg(Color::Gray));
@@ -736,7 +840,7 @@ impl<'a> StudioState<'a> {
         let lines = vec![
             Line::from("  ↑/↓, j/k, 1-9     Select animation"),
             Line::from("  ←/→, p            Cycle color palette live"),
-            Line::from("  Tab               Switch bundle tab (All / Xmas / Eng)"),
+            Line::from("  Tab               Switch bundle tab (All / bundles)"),
             Line::from("  /                 Filter animations by name/modality"),
             Line::from("  Enter / f         Toggle borderless Fullscreen mode"),
             Line::from("  Space             Pause / resume playback"),
@@ -1137,4 +1241,43 @@ pub fn run_cli(title: &str, entries: &[AnimationMeta]) -> i32 {
 
     println!("{}", format_list(title, entries));
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adaptive_tab_window_keeps_active_unclipped() {
+        let bundles = [
+            ("All", 35),
+            ("Christmas", 6),
+            ("Engineering", 5),
+            ("Food", 6),
+            ("Cats", 6),
+            ("Matrixes", 6),
+            ("Gameplay", 6),
+        ];
+        let full: Vec<Line<'static>> = bundles
+            .iter()
+            .map(|(l, n)| Line::from(format!("{l} ({n})")))
+            .collect();
+        let compact: Vec<Line<'static>> = bundles
+            .iter()
+            .map(|(l, n)| Line::from(format!("{l} {n}")))
+            .collect();
+
+        // Wide terminal (120 cols -> avail_w ~ 84): all 7 compact tabs fit without windowing
+        let (start, end, use_compact) = select_tab_window(&full, &compact, 0, 84);
+        assert_eq!((start, end, use_compact), (0, 7, true));
+        assert!(tabs_total_width(&compact) <= 84);
+
+        // Narrow terminal (80 cols -> avail_w ~ 44): windowed compact tabs, always includes active_tab
+        for active in 0..7 {
+            let (s, e, uc) = select_tab_window(&full, &compact, active, 44);
+            assert!(uc);
+            assert!(s <= active && active < e, "active {active} not in {s}..{e}");
+            assert!(tab_window_width(&compact, s, e, compact.len()) <= 44);
+        }
+    }
 }
