@@ -85,11 +85,20 @@ fn audit_animation(meta: &AnimationMeta, braille: bool) {
     );
 }
 
-#[test]
-fn all_11_animations_pass_surface_audit() {
+fn collect_all_animations() -> Vec<AnimationMeta> {
     let mut all = christmas_bundle::animations();
     all.extend(engineering_bundle::animations());
-    assert_eq!(all.len(), 11);
+    all.extend(food_bundle::animations());
+    all.extend(cats_bundle::animations());
+    all.extend(matrixes_bundle::animations());
+    all.extend(gameplay_bundle::animations());
+    all
+}
+
+#[test]
+fn all_35_animations_pass_surface_audit() {
+    let all = collect_all_animations();
+    assert_eq!(all.len(), 35);
 
     for meta in &all {
         audit_animation(meta, false);
@@ -101,8 +110,18 @@ fn all_11_animations_pass_surface_audit() {
 
 #[test]
 fn ratatui_studio_renders_cleanly_at_80x24_and_120x40() {
-    let mut all = christmas_bundle::animations();
-    all.extend(engineering_bundle::animations());
+    let all = collect_all_animations();
+    assert_eq!(all.len(), 35);
+
+    let expected_tab_labels = [
+        ("All 35", 35usize),
+        ("Christmas 6", 6),
+        ("Engineering 5", 5),
+        ("Food 6", 6),
+        ("Cats 6", 6),
+        ("Matrixes 6", 6),
+        ("Gameplay 6", 6),
+    ];
 
     for (w, h) in [(80, 24), (120, 40)] {
         let backend = TestBackend::new(w, h);
@@ -118,14 +137,41 @@ fn ratatui_studio_renders_cleanly_at_80x24_and_120x40() {
             "missing studio header at {w}x{h}"
         );
         assert!(
-            text.contains("Engineering (5)"),
-            "truncated Engineering tab count at {w}x{h}"
+            text.contains("Search"),
+            "search box squeezed out at {w}x{h}"
         );
+        if w >= 120 {
+            for (label, _) in &expected_tab_labels {
+                assert!(
+                    text.contains(label),
+                    "missing or clipped tab label {label:?} at {w}x{h}"
+                );
+            }
+        } else {
+            assert!(
+                text.contains("All 35"),
+                "missing active All tab label at {w}x{h}"
+            );
+        }
         if h >= 40 {
             assert!(
-                text.contains("[10]") && text.contains("[11]"),
-                "missing list numbers after 9 at {w}x{h}"
+                text.contains("[10]") && text.contains("[11]") && text.contains("[12]"),
+                "missing list numbers 10..12 at {w}x{h}"
             );
+            state.move_selection(-1);
+            terminal.draw(|f| state.render_studio(f)).unwrap();
+            let scrolled_text: String = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|c| c.symbol())
+                .collect();
+            assert!(
+                scrolled_text.contains("[35]"),
+                "missing [35] after scrolling to end at {w}x{h}"
+            );
+            state.move_selection(1);
         }
         assert!(
             text.contains("Live Preview"),
@@ -148,13 +194,29 @@ fn ratatui_studio_renders_cleanly_at_80x24_and_120x40() {
         );
         state.show_help = false;
 
-        // Tab filtering & search
+        // Tab filtering & adaptive tab visibility across all 7 tabs
+        for (expected_label, expected_count) in expected_tab_labels.iter().skip(1) {
+            state.cycle_tab();
+            assert_eq!(state.filtered.len(), *expected_count);
+            terminal.draw(|f| state.render_studio(f)).unwrap();
+            let tab_text: String = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|c| c.symbol())
+                .collect();
+            assert!(
+                tab_text.contains(expected_label),
+                "active tab label {expected_label:?} missing/clipped at {w}x{h}"
+            );
+            assert!(
+                tab_text.contains("Search"),
+                "search box squeezed on tab {expected_label:?} at {w}x{h}"
+            );
+        }
         state.cycle_tab();
-        assert_eq!(state.filtered.len(), 6);
-        state.cycle_tab();
-        assert_eq!(state.filtered.len(), 5);
-        state.cycle_tab();
-        assert_eq!(state.filtered.len(), 11);
+        assert_eq!(state.filtered.len(), 35);
 
         // Fullscreen mode
         state.mode = StudioMode::Fullscreen;
