@@ -375,26 +375,48 @@ impl<'a> StudioState<'a> {
         frame.render_widget(block, area);
 
         let multi_bundle = self.has_multi_bundle();
-        let chunks = Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints([
-                Constraint::Length(if multi_bundle { 34 } else { 14 }),
-                Constraint::Min(14),
-                Constraint::Length(24),
-            ])
-            .split(inner);
-
-        if multi_bundle {
-            let mut tab_titles = Vec::with_capacity(self.bundle_tabs.len() + 1);
-            tab_titles.push(Line::from(format!("All ({})", self.entries.len())));
+        let tab_titles: Vec<Line<'static>> = if multi_bundle {
+            let mut titles = Vec::with_capacity(self.bundle_tabs.len() + 1);
+            titles.push(Line::from(format!("All ({})", self.entries.len())));
             for &bundle in &self.bundle_tabs {
                 let count = self.entries.iter().filter(|e| e.bundle == bundle).count();
-                tab_titles.push(Line::from(format!(
+                titles.push(Line::from(format!(
                     "{} ({})",
                     capitalize_label(bundle),
                     count
                 )));
             }
+            titles
+        } else {
+            Vec::new()
+        };
+
+        let left_width: u16 = if multi_bundle {
+            let tabs_w: usize = tab_titles.iter().map(|l| l.width() + 2).sum::<usize>()
+                + tab_titles.len().saturating_sub(1);
+            tabs_w as u16
+        } else {
+            14
+        };
+
+        let status_txt = format!(
+            "{:.0} FPS │ {:.1}ms {}",
+            self.fps_estimate,
+            self.render_ms,
+            if self.paused { "⏸" } else { "●" }
+        );
+        let status_w = (status_txt.chars().count() as u16).max(18);
+
+        let chunks = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([
+                Constraint::Length(left_width),
+                Constraint::Min(0),
+                Constraint::Length(status_w),
+            ])
+            .split(inner);
+
+        if multi_bundle {
             let tabs = Tabs::new(tab_titles)
                 .select(self.active_tab)
                 .style(Style::default().fg(Color::DarkGray))
@@ -436,12 +458,6 @@ impl<'a> StudioState<'a> {
         };
         frame.render_widget(Paragraph::new(search_line), chunks[1]);
 
-        let status_txt = format!(
-            "{:.0} FPS │ {:.1}ms {}",
-            self.fps_estimate,
-            self.render_ms,
-            if self.paused { "⏸" } else { "●" }
-        );
         let status = Paragraph::new(status_txt)
             .style(
                 Style::default()
@@ -467,6 +483,7 @@ impl<'a> StudioState<'a> {
             .split(area);
 
         // 1. Animation List
+        let num_w = self.filtered.len().max(1).to_string().len();
         let items: Vec<ListItem> = self
             .filtered
             .iter()
@@ -475,11 +492,7 @@ impl<'a> StudioState<'a> {
                 let entry = &self.entries[entry_idx];
                 let pal = entry.palettes[self.palette_indices[entry_idx]];
                 let is_sel = row_i == self.cursor;
-                let num_tag = if row_i < 9 {
-                    format!("[{}] ", row_i + 1)
-                } else {
-                    "    ".into()
-                };
+                let num_tag = format!("[{:>width$}] ", row_i + 1, width = num_w);
                 let line = Line::from(vec![
                     Span::styled(
                         if is_sel { "▶ " } else { "  " },

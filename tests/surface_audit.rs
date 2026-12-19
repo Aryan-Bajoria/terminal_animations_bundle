@@ -118,6 +118,16 @@ fn ratatui_studio_renders_cleanly_at_80x24_and_120x40() {
             "missing studio header at {w}x{h}"
         );
         assert!(
+            text.contains("Engineering (5)"),
+            "truncated Engineering tab count at {w}x{h}"
+        );
+        if h >= 40 {
+            assert!(
+                text.contains("[10]") && text.contains("[11]"),
+                "missing list numbers after 9 at {w}x{h}"
+            );
+        }
+        assert!(
             text.contains("Live Preview"),
             "missing live preview pane at {w}x{h}"
         );
