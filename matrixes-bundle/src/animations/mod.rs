@@ -40,8 +40,11 @@ mod tests {
     }
 
     #[test]
-    fn all_6_animations_pass_surface_audit() {
+    fn every_registered_animation_passes_surface_audit() {
         let entries = animations();
+        assert!(!entries.is_empty());
+        let unique: BTreeSet<&str> = entries.iter().map(|m| m.slug).collect();
+        assert_eq!(unique.len(), entries.len(), "duplicate slugs registered");
         for meta in &entries {
             for &palette in meta.palettes {
                 let mut anim = (meta.build)(palette, &AirflowOpts::default()).unwrap_or_else(|e| {
@@ -112,6 +115,93 @@ mod tests {
                 anim.render(&mut surf, 0.0, 1.0 / 60.0);
                 anim.render(&mut surf, 1.5, 1.0 / 60.0);
             }
+        }
+    }
+
+    fn assert_surface_clean(slug: &str, surf: &Surface, ctx: &str) {
+        for c in &surf.cells {
+            assert!(
+                c.glyph != '\u{2580}',
+                "{slug} {ctx}: emitted U+2580 half block"
+            );
+            assert!(c.bg.is_none(), "{slug} {ctx}: set a background colour");
+            let cp = c.glyph as u32;
+            assert!(
+                !(0xE000..=0xF8FF).contains(&cp),
+                "{slug} {ctx}: emitted private-use glyph U+{cp:04X}"
+            );
+        }
+    }
+
+    /// M7: every size from 1x1 to 60x30 (two frames each), a huge surface, and
+    /// far-future timestamps must render without panicking (debug builds check
+    /// arithmetic overflow, catching M3-class bugs).
+    #[test]
+    fn size_and_time_sweep_never_panics() {
+        let entries = animations();
+        let times = [0.0, 3600.0, 1e7];
+        for meta in &entries {
+            let mut anim =
+                (meta.build)(meta.default_palette(), &AirflowOpts::default()).expect("build sweep");
+            for cols in 1..=60usize {
+                for rows in 1..=30usize {
+                    let mut surf = Surface::new(cols, rows);
+                    for (i, &t) in times.iter().enumerate() {
+                        // Two frames per size per timestamp; vary which pair.
+                        let t1 = t + (cols * 31 + rows * 7 + i) as f64 * 0.013;
+                        anim.render(&mut surf, t1, 1.0 / 60.0);
+                        anim.render(&mut surf, t1 + 1.0 / 60.0, 1.0 / 60.0);
+                    }
+                    let ctx = format!("{cols}x{rows}");
+                    assert_surface_clean(meta.slug, &surf, &ctx);
+                }
+            }
+            let mut big = Surface::new(500, 150);
+            for &t in &times {
+                anim.render(&mut big, t, 1.0 / 60.0);
+                anim.render(&mut big, t + 1.0 / 60.0, 1.0 / 60.0);
+                assert_surface_clean(meta.slug, &big, &format!("500x150 t={t}"));
+            }
+        }
+    }
+
+    /// M7: run at 80x24 for 600 s of animation time, then resize to 200x60. The
+    /// first frames after the resize (layout rebuild) must stay within budget.
+    #[test]
+    fn resize_after_long_run_stays_within_frame_budget() {
+        let entries = animations();
+        for meta in &entries {
+            let mut anim = (meta.build)(meta.default_palette(), &AirflowOpts::default())
+                .expect("build resize");
+            let mut small = Surface::new(80, 24);
+            let dt = 1.0 / 60.0;
+            let mut t = 0.0;
+            // Sparse frames up to t = 600 (layouts depend on size, not history).
+            while t < 600.0 {
+                anim.render(&mut small, t, dt);
+                t += 0.75;
+            }
+            for _ in 0..60 {
+                anim.render(&mut small, t, dt);
+                t += dt;
+            }
+            let mut big = Surface::new(200, 60);
+            for frame in 0..10 {
+                let st = std::time::Instant::now();
+                anim.render(&mut big, t, dt);
+                let ms = st.elapsed().as_secs_f64() * 1000.0;
+                t += dt;
+                if !cfg!(debug_assertions) {
+                    assert!(
+                        ms < 8.0,
+                        "{} frame {} after resize took {:.2} ms (budget 8 ms)",
+                        meta.slug,
+                        frame,
+                        ms
+                    );
+                }
+            }
+            assert_surface_clean(meta.slug, &big, "after resize");
         }
     }
 }

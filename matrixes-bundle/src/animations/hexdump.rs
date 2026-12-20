@@ -1,6 +1,6 @@
 use anim_core::{
-    build_oklab_lut, hash2d, lerp_rgb, smoothstep, AirflowOpts, AnimError, Animation,
-    AnimationMeta, Rgb, Surface, ATTR_BOLD, ATTR_DIM, ATTR_NORMAL,
+    build_oklab_lut, hash2d, lerp_rgb, smoothstep, tick, AirflowOpts, AnimError, Animation,
+    AnimationMeta, Rgb, Surface, ATTR_BOLD, ATTR_DIM, ATTR_NORMAL, TICK_PERIOD,
 };
 
 pub const META: AnimationMeta = AnimationMeta {
@@ -135,15 +135,20 @@ fn byte_to_ascii(b: u8) -> char {
 
 #[inline]
 fn gen_byte(addr: u16, byte_idx: i32, bank_id: i32) -> u8 {
-    let h = hash2d(addr as i32, byte_idx + bank_id * 17, 733);
+    let h = hash2d(addr as i32, byte_idx.wrapping_add(bank_id * 17), 733);
     (h * 256.0) as u8
 }
 
 /// Compute continuous scroll row offset where scrolling slows/locks during fault/repair.
 fn compute_scroll_steps(t: f64, period: f64, scroll_rate: f64) -> (f64, i32, f64) {
-    let cycle = (t / period).floor();
+    let t_w = if t.is_finite() {
+        t.rem_euclid(TICK_PERIOD)
+    } else {
+        0.0
+    };
+    let cycle = (t_w / period).floor();
     let cycle_idx = cycle as i32;
-    let phase = (t / period) - cycle;
+    let phase = (t_w / period) - cycle;
 
     // Active scrolling only occupies [0.0 .. 0.36] of each cycle; [0.36 .. 1.0] locks onto block
     let scroll_window = 0.36;
@@ -213,7 +218,7 @@ impl Animation for HexDump {
         let start_x = ((cols - total_w) / 2).max(0);
 
         // Header bar (y = 0) and rule (y = 1)
-        let spinner = ['|', '/', '-', '\\'][((t * 10.0) as usize) & 3];
+        let spinner = ['|', '/', '-', '\\'][(tick(t, 10.0) & 3) as usize];
         let fault_flash = 0.5 + 0.5 * (t * 22.0).sin();
 
         let (status_str, status_fg, status_attr) = if is_fault {
@@ -271,7 +276,7 @@ impl Animation for HexDump {
         for bank in 0..num_banks {
             let bx = start_x + bank * (bank_width + 3);
             let bank_base: u16 = if bank == 0 { 0x7F00 } else { 0xA400 };
-            let bank_scroll = base_scroll + bank * 7;
+            let bank_scroll = base_scroll.wrapping_add(bank * 7);
 
             if num_banks == 2 && bank == 1 {
                 let div_x = start_x + bank_width + 1;
@@ -282,7 +287,7 @@ impl Animation for HexDump {
 
             for r in 0..data_rows {
                 let y = data_top + r;
-                let row_idx = bank_scroll + r;
+                let row_idx = bank_scroll.wrapping_add(r);
                 let addr =
                     bank_base.wrapping_add((row_idx as u16).wrapping_mul(bytes_per_row as u16));
 
@@ -346,7 +351,8 @@ impl Animation for HexDump {
                 }
                 let ascii_x = ascii_sep_x + 2;
 
-                let scramble_tick = (t * 28.0) as i32;
+                let scramble_tick = tick(t, 28.0);
+                let hot_tick = tick(t, 5.0);
                 let shimmer_phase =
                     0.5 + 0.5 * (row_idx as f64 * 0.45 - t * 3.2 + bank as f64).sin();
 
@@ -366,13 +372,21 @@ impl Animation for HexDump {
                             let idx = ((glow * r_max as f64) as usize).min(r_max);
                             (clean_byte, self.repair_lut[idx], ATTR_BOLD)
                         } else if row_repairing {
-                            let corr = gen_byte(addr, b_idx + scramble_tick * 5, bank + 3);
+                            let corr = gen_byte(
+                                addr,
+                                b_idx.wrapping_add(scramble_tick.wrapping_mul(5)),
+                                bank + 3,
+                            );
                             let fg = lerp_rgb(self.fault_lut[f_max], self.repair_lut[r_max], 0.5);
                             (corr, fg, ATTR_BOLD)
                         } else {
                             // Corrupted flashing red byte
                             let corr = if hash2d(row_idx, b_idx, scramble_tick) > 0.22 {
-                                gen_byte(addr, b_idx + scramble_tick * 11, bank + 9)
+                                gen_byte(
+                                    addr,
+                                    b_idx.wrapping_add(scramble_tick.wrapping_mul(11)),
+                                    bank + 9,
+                                )
                             } else {
                                 clean_byte
                             };
@@ -382,7 +396,8 @@ impl Animation for HexDump {
                         }
                     } else {
                         // Normal live memory byte with subtle activity shimmer
-                        let is_hot = hash2d(row_idx, b_idx, (t * 5.0) as i32 + bank * 13) > 0.93;
+                        let is_hot =
+                            hash2d(row_idx, b_idx, hot_tick.wrapping_add(bank * 13)) > 0.93;
                         let intensity = if is_hot {
                             0.95
                         } else if clean_byte == 0 {
@@ -410,7 +425,7 @@ impl Animation for HexDump {
 
                     if show_ascii {
                         let ach = if in_target && !row_repaired && !row_repairing {
-                            if (b_idx + scramble_tick) % 3 == 0 {
+                            if b_idx.wrapping_add(scramble_tick).rem_euclid(3) == 0 {
                                 '!'
                             } else {
                                 '×'
