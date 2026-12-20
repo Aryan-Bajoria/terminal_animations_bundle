@@ -672,9 +672,8 @@ impl Animation for GearTrainAnim {
                 let dist = 0.75 + life * 1.9;
                 // Truncated remainder keeps the seed identical for |v| < TICK_PERIOD and
                 // stops it saturating (freezing the wisps) on very long runs (M3).
-                let seed_y =
-                    (((mp.z as f64 * (mp.alpha - theta_i)) / TAU) % anim_core::math::TICK_PERIOD)
-                        as i32;
+                let seed_y = (((mp.z as f64 * (mp.alpha - theta_i)) / TAU)
+                    % anim_core::math::TICK_PERIOD) as i32;
                 let lat = (hash2d((m_idx * 7 + p_k) as i32, seed_y, 0) - 0.5) * 0.7;
                 let px_u = mp.mx + mp.tx * dist + mp.nx * lat;
                 let py_u = mp.my + mp.ty * dist + mp.ny * lat;

@@ -1,10 +1,10 @@
 use std::f64::consts::PI;
 
+use anim_core::math::tick;
 use anim_core::{
     braille_char, build_oklab_lut, ease_in_out_cubic, lerp_rgb, AirflowOpts, AnimError, Animation,
     AnimationMeta, BoxStyle, Rgb, Surface, BRAILLE_BIT,
 };
-use anim_core::math::tick;
 use std::fmt::Write;
 
 use super::{take_chars, StackStr};
@@ -980,8 +980,7 @@ impl Animation for OscilloscopeAnim {
                             "○ SLEWING   "
                         };
                         let s2 = if !pll_on { "● MORPH" } else { "● PERSIST" };
-                        let status_line =
-                            sfmt!("{s1}{}", take_chars(s2, pw_u.saturating_sub(12)));
+                        let status_line = sfmt!("{s1}{}", take_chars(s2, pw_u.saturating_sub(12)));
                         surf.draw_text(
                             px0,
                             cur_y,

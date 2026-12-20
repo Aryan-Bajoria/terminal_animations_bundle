@@ -761,7 +761,15 @@ impl StressTrussAnim {
             surf.set_glyph(v_x - 1, ry, '│', Some(self.dim_steel), 2);
             surf.set_glyph(tel_x - 1, ry, '│', Some(self.dim_steel), 2);
         }
-        draw_hline(surf, bx + 1, fea_top_y + fea_h, bw - 2, '─', self.dim_steel, 2);
+        draw_hline(
+            surf,
+            bx + 1,
+            fea_top_y + fea_h,
+            bw - 2,
+            '─',
+            self.dim_steel,
+            2,
+        );
         surf.set_glyph(v_x - 1, fea_top_y + fea_h, '┴', Some(self.dim_steel), 2);
         surf.set_glyph(tel_x - 1, fea_top_y + fea_h, '┴', Some(self.dim_steel), 2);
 
@@ -809,7 +817,15 @@ impl StressTrussAnim {
             }
         }
         let ml_x = m_x + (u_load * (m_w - 1) as f64).round() as i32;
-        draw_hline(surf, m_x, fea_top_y + fea_h - 1, m_w, '─', self.grid_steel, 2);
+        draw_hline(
+            surf,
+            m_x,
+            fea_top_y + fea_h - 1,
+            m_w,
+            '─',
+            self.grid_steel,
+            2,
+        );
         surf.set_glyph(ml_x, fea_top_y + fea_h - 1, '▲', Some(self.load_head), 1);
 
         // 2. Shear Force V(x) Diagram
@@ -865,7 +881,15 @@ impl StressTrussAnim {
             }
         }
         let vl_x = v_x + (u_load * (v_w - 1) as f64).round() as i32;
-        draw_hline(surf, v_x, fea_top_y + fea_h - 1, v_w, '─', self.grid_steel, 2);
+        draw_hline(
+            surf,
+            v_x,
+            fea_top_y + fea_h - 1,
+            v_w,
+            '─',
+            self.grid_steel,
+            2,
+        );
         surf.set_glyph(vl_x, fea_top_y + fea_h - 1, '▲', Some(self.load_head), 1);
 
         // 3. Real-Time Solver Telemetry & Utilization Card
@@ -993,8 +1017,7 @@ impl StressTrussAnim {
                 let sy = y_roof - 1 - si;
                 if sy >= 2 {
                     let drift = -si - tick(t, 3.0).rem_euclid(2);
-                    let sch = ['~', '∿', '·']
-                        [tick(t, 5.0).wrapping_add(si).rem_euclid(3) as usize];
+                    let sch = ['~', '∿', '·'][tick(t, 5.0).wrapping_add(si).rem_euclid(3) as usize];
                     surf.set_glyph(lx + 2 + drift, sy, sch, Some(self.mid_steel), 2);
                 }
             }
@@ -1022,8 +1045,7 @@ impl StressTrussAnim {
                 let sy = y_roof - 1 - si;
                 if sy >= 2 {
                     let drift = si + tick(t, 3.0).rem_euclid(2);
-                    let sch = ['~', '∿', '·']
-                        [tick(t, 5.0).wrapping_add(si).rem_euclid(3) as usize];
+                    let sch = ['~', '∿', '·'][tick(t, 5.0).wrapping_add(si).rem_euclid(3) as usize];
                     surf.set_glyph(lx + 9 + drift, sy, sch, Some(self.mid_steel), 2);
                 }
             }
@@ -1609,14 +1631,7 @@ impl Animation for StressTrussAnim {
                 && !((i == 1 || i == lc.n_bays - 1) && by_n + 1 == lc.pier_top_y)
             {
                 let l_lbl = StackStr::<8>::fmt(format_args!("L{i}"));
-                surf.draw_text(
-                    bx_n - 1,
-                    by_n + 1,
-                    &l_lbl,
-                    Some(self.dim_steel),
-                    None,
-                    2,
-                );
+                surf.draw_text(bx_n - 1, by_n + 1, &l_lbl, Some(self.dim_steel), None, 2);
             }
         }
 
@@ -1652,14 +1667,7 @@ impl Animation for StressTrussAnim {
             );
             if lc.bay_w >= 8 && ty_n - 1 > min_u_y {
                 let u_lbl = StackStr::<8>::fmt(format_args!("U{i}"));
-                surf.draw_text(
-                    tx_n - 1,
-                    ty_n - 1,
-                    &u_lbl,
-                    Some(self.dim_steel),
-                    None,
-                    2,
-                );
+                surf.draw_text(tx_n - 1, ty_n - 1, &u_lbl, Some(self.dim_steel), None, 2);
             }
         }
 
