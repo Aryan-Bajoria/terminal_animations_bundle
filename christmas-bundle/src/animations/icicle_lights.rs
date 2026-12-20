@@ -1,5 +1,5 @@
 use anim_core::{
-    build_oklab_lut, hash2d, lerp_rgb, smoothstep, value_noise2d, AirflowOpts, AnimError,
+    build_oklab_lut, hash2d, lerp_rgb, math, smoothstep, value_noise2d, AirflowOpts, AnimError,
     Animation, AnimationMeta, Rgb, Surface, SPARKLE_GLYPHS,
 };
 
@@ -20,6 +20,12 @@ pub const META: AnimationMeta = AnimationMeta {
 };
 
 const PHI_INV: f64 = 0.6180339887498949;
+/// Droplet gravity in rows/s^2.
+const GRAVITY: f64 = 8.5;
+/// Longest droplet wake (`3.0 + 2.4`) in rows.
+const MAX_DROP_TRAIL: f64 = 5.4;
+/// Sanity cap on tracked pulse cycle ages per icicle (M12).
+const MAX_AGES: usize = 64;
 
 const MATRIX_ICE_GLYPHS: [char; 8] = ['▓', '▒', '┃', '│', '╎', '+', '*', ':'];
 const TAIL_GLYPHS: [char; 5] = ['▒', '░', '│', '╎', ':'];
@@ -110,6 +116,10 @@ struct Icicle {
     pulse_speed: f64,
     trail_len: f64,
     drop_v0: f64,
+    /// Number of pulse cycle ages that can still be visible at once (M12):
+    /// `ceil(window / period) + 1`, where the window covers the pulse cascade,
+    /// tip flare and the droplet fall to the bottom edge.
+    n_ages: usize,
     rows_cols: Vec<Vec<i32>>,
     root_span: (i32, i32),
 }
@@ -121,6 +131,8 @@ struct Layout {
     icicles: Vec<Icicle>,
     root_lookup: Vec<Option<usize>>,
     stars: Vec<(i32, i32, f64)>,
+    /// Per-column eave terms `(ridge, fine, drift)`; they depend only on x (L1).
+    eave_cols: Vec<(f64, f64, f64)>,
 }
 
 fn clamp_x(x: i32, cols: i32) -> i32 {
@@ -244,7 +256,9 @@ fn build_layout(cols_u: usize, rows_u: usize) -> Layout {
                     base_width = 1;
                     cx = (cols - 2).min(last_right + 2);
                 }
-                if cx >= cols - 1 {
+                // Fallback could not make room: skip rather than overlap the
+                // previous icicle or run off the right edge (L23).
+                if cx >= cols - 1 || cx <= last_right + 1 {
                     continue;
                 }
             }
@@ -272,25 +286,38 @@ fn build_layout(cols_u: usize, rows_u: usize) -> Layout {
         let pulse_speed = 11.5 + hash2d(idx, 83, 97) * 5.8;
         let trail_len = 4.6 + length as f64 * 0.36;
         let drop_v0 = pulse_speed * 0.48;
+        let tip_y = root_y + length - 1;
+
+        // M12: how long a single pulse cycle can stay visible.
+        let cascade_dur = length as f64 / pulse_speed;
+        let pulse_window = cascade_dur + trail_len / pulse_speed;
+        let fall_dist = (rows as f64 + MAX_DROP_TRAIL - tip_y as f64 - 0.65).max(0.0);
+        let fall_time =
+            (-drop_v0 + (drop_v0 * drop_v0 + 2.0 * GRAVITY * fall_dist).sqrt()) / GRAVITY;
+        let window = pulse_window
+            .max(cascade_dur + 0.28)
+            .max(cascade_dur + fall_time);
+        let n_ages = ((window / period).ceil() as usize + 1).clamp(2, MAX_AGES);
 
         icicles.push(Icicle {
             center_x: cx,
             base_width,
             root_y,
             length,
-            tip_y: root_y + length - 1,
+            tip_y,
             period,
             phase_offset,
             pulse_speed,
             trail_len,
             drop_v0,
+            n_ages,
             rows_cols,
             root_span: (min_top, max_top),
         });
     }
 
     let mut stars: Vec<(i32, i32, f64)> = Vec::new();
-    let star_target = ((cols * rows) / 170).clamp(8, 24) as usize;
+    let star_target = ((cols_u * rows_u) / 170).clamp(8, 24);
     for s in 0..(star_target as i32 * 3) {
         if stars.len() >= star_target {
             break;
@@ -306,6 +333,15 @@ fn build_layout(cols_u: usize, rows_u: usize) -> Layout {
         stars.push((sx, sy, hash2d(s, 31, 307) * std::f64::consts::TAU));
     }
 
+    let eave_cols = (0..cols)
+        .map(|x| {
+            let ridge = value_noise2d(x as f64 * 0.14, 1.3, 41);
+            let fine = value_noise2d(x as f64 * 0.42, 3.7, 73);
+            let drift = 0.5 + 0.5 * (x as f64 * 0.17 + ridge * 2.6).sin();
+            (ridge, fine, drift)
+        })
+        .collect();
+
     Layout {
         cols: cols_u,
         rows: rows_u,
@@ -313,6 +349,7 @@ fn build_layout(cols_u: usize, rows_u: usize) -> Layout {
         icicles,
         root_lookup,
         stars,
+        eave_cols,
     }
 }
 
@@ -380,8 +417,8 @@ impl Animation for IcicleLights {
         let cols = cols_u as i32;
         let rows = rows_u as i32;
         let eave_rows = layout.eave_rows;
-        let tick = (t * 10.0) as i32;
-        let slow_tick = (t * 2.5) as i32;
+        let tick = math::tick(t, 10.0);
+        let slow_tick = math::tick(t, 2.5);
 
         let d_max = self.dormant_lut.len() - 1;
         let p_max = self.pulse_lut.len() - 1;
@@ -398,11 +435,7 @@ impl Animation for IcicleLights {
 
         // Layer 2: Snow-capped dark roof eave cornice along top rows (zero half-block ▀)
         let fascia_y = eave_rows - 1;
-        for x in 0..cols {
-            let ridge = value_noise2d(x as f64 * 0.14, 1.3, 41);
-            let fine = value_noise2d(x as f64 * 0.42, 3.7, 73);
-            let drift = 0.5 + 0.5 * (x as f64 * 0.17 + ridge * 2.6).sin();
-
+        for (x, &(ridge, fine, drift)) in (0..cols).zip(layout.eave_cols.iter()) {
             // Top snow crest row (y = 0)
             let crest = (ridge * 0.58 + drift * 0.30 + fine * 0.12).clamp(0.0, 1.0);
             if crest > 0.74 {
@@ -487,7 +520,6 @@ impl Animation for IcicleLights {
         }
 
         // Layer 3: Tapered hanging ANSI icicles + Matrix meteor pulses + detached droplets
-        let gravity = 8.5;
         for (k_u, ic) in layout.icicles.iter().enumerate() {
             let k = k_u as i32;
             let phase_t = t + ic.phase_offset;
@@ -495,14 +527,12 @@ impl Animation for IcicleLights {
             let cascade_dur = ic.length as f64 / ic.pulse_speed;
             let active_pulse_window = cascade_dur + ic.trail_len / ic.pulse_speed;
 
-            let ages = [
-                phase_t - cycle_idx * ic.period,
-                phase_t - (cycle_idx - 1.0) * ic.period,
-            ];
+            // M12: every cycle age that can still be visible (no allocation).
+            let ages = (0..ic.n_ages).map(|j| phase_t - (cycle_idx - j as f64) * ic.period);
 
             // Tip detachment flare when a pulse crosses the tip
             let mut tip_flare = 0.0_f64;
-            for &age in &ages {
+            for age in ages.clone() {
                 if age >= cascade_dur && age < cascade_dur + 0.28 {
                     let f = 1.0 - (age - cascade_dur) / 0.28;
                     if f > tip_flare {
@@ -522,7 +552,7 @@ impl Animation for IcicleLights {
                 // Compute max Matrix pulse energy at this row from active cycles
                 let mut energy = 0.0_f64;
                 let mut head_dist_min = 999.0_f64;
-                for &age in &ages {
+                for age in ages.clone() {
                     if age >= 0.0 && age <= active_pulse_window {
                         let head_y = ic.root_y as f64 + age * ic.pulse_speed;
                         let dist = head_y - y as f64;
@@ -574,17 +604,18 @@ impl Animation for IcicleLights {
                             }
                         } else if row_w == 1 {
                             if head_dist_min < 0.55 {
-                                SPARKLE_GLYPHS[4 + (((tick + k + row_off) & 1) as usize)]
+                                SPARKLE_GLYPHS[4
+                                    + ((tick.wrapping_add(k).wrapping_add(row_off) & 1) as usize)]
                             } else {
                                 '█'
                             }
                         } else if is_left_spec {
-                            if (tick + k + row_off) % 5 == 0 {
+                            if tick.wrapping_add(k).wrapping_add(row_off) % 5 == 0 {
                                 '✦'
                             } else {
                                 '█'
                             }
-                        } else if ((tick + x + row_off) & 1) == 0 {
+                        } else if (tick.wrapping_add(x).wrapping_add(row_off) & 1) == 0 {
                             '▓'
                         } else {
                             '*'
@@ -606,7 +637,7 @@ impl Animation for IcicleLights {
                                 '┃'
                             }
                         } else {
-                            let mut_idx = ((hash2d(x, y, tick / 2 + k)
+                            let mut_idx = ((hash2d(x, y, (tick / 2).wrapping_add(k))
                                 * MATRIX_ICE_GLYPHS.len() as f64)
                                 as usize)
                                 .min(MATRIX_ICE_GLYPHS.len() - 1);
@@ -700,13 +731,13 @@ impl Animation for IcicleLights {
                 .last()
                 .and_then(|r| r.first().copied())
                 .unwrap_or(ic.center_x);
-            for &age in &ages {
+            for age in ages {
                 if age < cascade_dur {
                     continue;
                 }
                 let drop_t = age - cascade_dur;
                 let drop_y =
-                    ic.tip_y as f64 + 0.65 + ic.drop_v0 * drop_t + 0.5 * gravity * drop_t * drop_t;
+                    ic.tip_y as f64 + 0.65 + ic.drop_v0 * drop_t + 0.5 * GRAVITY * drop_t * drop_t;
                 let trail_span = 3.0 + (drop_t * 2.0).min(2.4);
                 if drop_y - trail_span >= rows as f64 {
                     continue;
@@ -719,7 +750,7 @@ impl Animation for IcicleLights {
 
                 let head_iy = drop_y as i32;
                 if head_iy > ic.tip_y && head_iy < rows {
-                    let mut d_glyph = if drop_t < 0.22 || ((tick + k) & 1) == 0 {
+                    let mut d_glyph = if drop_t < 0.22 || (tick.wrapping_add(k) & 1) == 0 {
                         '✦'
                     } else {
                         '*'
