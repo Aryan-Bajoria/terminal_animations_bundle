@@ -367,7 +367,7 @@ impl Animation for SushiAnim {
             self.draw_belt(surf, top_belt_y, 9.5, 1.0, t);
             self.draw_belt(surf, bot_belt_y, 12.0, -1.0, t);
         } else {
-            let belt_y = ((rows as f64 * 0.68).round() as i32).clamp(4, rows - 2);
+            let belt_y = ((rows as f64 * 0.68).round() as i32).clamp(4, (rows - 2).max(4));
             self.draw_belt(surf, belt_y, 11.0, 1.0, t);
         }
     }

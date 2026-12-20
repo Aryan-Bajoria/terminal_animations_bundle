@@ -1,6 +1,6 @@
 use anim_core::{
-    build_oklab_lut, hash2d, value_noise2d, AirflowOpts, AnimError, Animation, AnimationMeta, Rgb,
-    Surface, ATTR_BOLD, ATTR_DIM, ATTR_NORMAL,
+    build_oklab_lut, hash2d, tick, value_noise2d, AirflowOpts, AnimError, Animation, AnimationMeta,
+    Rgb, Surface, ATTR_BOLD, ATTR_DIM, ATTR_NORMAL, TICK_PERIOD,
 };
 
 pub const META: AnimationMeta = AnimationMeta {
@@ -334,6 +334,12 @@ impl PopcornAnim {
 
 impl Animation for PopcornAnim {
     fn render(&mut self, surf: &mut Surface, t: f64, _dt: f64) {
+        // M2/M3: noise inputs use a wrapped time so `t * k` never nears i32 range.
+        let tn = if t.is_finite() {
+            t.rem_euclid(TICK_PERIOD)
+        } else {
+            0.0
+        };
         surf.clear_back(None);
         let cols_u = surf.cols;
         let rows_u = surf.rows;
@@ -374,7 +380,7 @@ impl Animation for PopcornAnim {
         if burner_y > layout.pot_bot_y {
             let b_rx = (layout.pot_half_w - 2).max(3);
             for dx in -b_rx..=b_rx {
-                let n = value_noise2d(dx as f64 * 0.45, t * 5.0, 277);
+                let n = value_noise2d(dx as f64 * 0.45, tn * 5.0, 277);
                 if n > 0.25 {
                     let fg = self.burner_lut[((n * b_max as f64) as usize).min(b_max)];
                     let ch = if n > 0.72 { '^' } else { '~' };
@@ -426,7 +432,7 @@ impl Animation for PopcornAnim {
                 continue;
             }
             let x = cx - layout.pot_half_w + 1 + col_idx as i32;
-            let jitter = hash2d(col_idx as i32, (t * 14.0) as i32, 313);
+            let jitter = hash2d(col_idx as i32, tick(t, 14.0), 313);
             if jitter > 0.48 {
                 let ch = if jitter > 0.85 { 'o' } else { '.' };
                 surf.set_glyph(

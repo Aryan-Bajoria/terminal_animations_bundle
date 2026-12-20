@@ -1,6 +1,6 @@
 use anim_core::{
-    build_oklab_lut, hash2d, lerp_rgb, smoothstep, value_noise2d, AirflowOpts, AnimError,
-    Animation, AnimationMeta, Rgb, Surface, ATTR_BOLD, ATTR_DIM, ATTR_NORMAL,
+    build_oklab_lut, hash2d, smoothstep, tick, value_noise2d, AirflowOpts, AnimError, Animation,
+    AnimationMeta, Rgb, Surface, ATTR_BOLD, ATTR_DIM, ATTR_NORMAL, TICK_PERIOD,
 };
 use std::f64::consts::TAU;
 
@@ -105,8 +105,11 @@ fn build_layout(cols_u: usize, rows_u: usize) -> Layout {
     let pan_ry = ((rows as f64 * 0.21).round() as i32).clamp(3, 6);
     let handle_len = ((cols - pan_rx * 2 - 4) / 2).clamp(4, 15);
     let pan_cx = ((cols - handle_len / 2) / 2).max(pan_rx + 2);
-    let pan_cy =
-        ((rows as f64 * 0.62).round() as i32).clamp(pan_ry + 2, (rows - pan_ry - 2).max(3));
+    // H1: at rows 8-9 the upper bound (rows - pan_ry - 2) drops below pan_ry + 2;
+    // never let Ord::clamp see min > max (it panics in release too).
+    let pan_cy_lo = pan_ry + 2;
+    let pan_cy_hi = (rows - pan_ry - 2).max(pan_cy_lo);
+    let pan_cy = ((rows as f64 * 0.62).round() as i32).clamp(pan_cy_lo, pan_cy_hi);
 
     let has_patty = pan_rx >= 16;
     let egg_cx = if has_patty {
@@ -213,6 +216,12 @@ impl Animation for SkilletAnim {
         let h_max = self.heat_lut.len() - 1;
         let y_max = self.yolk_lut.len() - 1;
         let b_max = self.burner_lut.len() - 1;
+        // M2/M3: noise inputs use a wrapped time so `t * k` never nears i32 range.
+        let tn = if t.is_finite() {
+            t.rem_euclid(TICK_PERIOD)
+        } else {
+            0.0
+        };
 
         // 1. Shimmering heat waves rising above the skillet
         let top_limit = 0;
@@ -223,7 +232,7 @@ impl Animation for SkilletAnim {
             }
             for y in top_limit..rim_top {
                 let h_frac = (rim_top - y) as f64 / rim_top.max(1) as f64;
-                let n = value_noise2d(x as f64 * 0.22 + t * 0.6, y as f64 * 0.38 - t * 2.6, 131);
+                let n = value_noise2d(x as f64 * 0.22 + tn * 0.6, y as f64 * 0.38 - tn * 2.6, 131);
                 let pulse = 0.5 + 0.5 * (y as f64 * 0.7 - t * 3.2 + x as f64 * 0.35).sin();
                 let strength = (1.0 - h_frac * 0.75) * n * pulse;
                 if strength < 0.24 {
@@ -258,7 +267,7 @@ impl Animation for SkilletAnim {
             let b_rx = (pan_rx - 3).max(4);
             for dx in -b_rx..=b_rx {
                 let x = pan_cx + dx;
-                let flick = value_noise2d(dx as f64 * 0.4, t * 5.2, 211);
+                let flick = value_noise2d(dx as f64 * 0.4, tn * 5.2, 211);
                 if flick > 0.28 {
                     let fg = self.burner_lut[((flick * b_max as f64) as usize).min(b_max)];
                     let ch = if flick > 0.72 {
@@ -323,7 +332,7 @@ impl Animation for SkilletAnim {
                     surf.set_glyph(x, y, ch, Some(fg), attr);
                 } else {
                     // Oily dark skillet floor with subtle sizzle sheen
-                    let sheen = value_noise2d(dx as f64 * 0.4 + t * 1.1, dy as f64 * 0.5, 67);
+                    let sheen = value_noise2d(dx as f64 * 0.4 + tn * 1.1, dy as f64 * 0.5, 67);
                     let fg =
                         self.iron_lut[(((0.12 + 0.18 * sheen) * i_max as f64) as usize).min(i_max)];
                     let ch = if sheen > 0.78 { '·' } else { '░' };
@@ -363,6 +372,7 @@ impl Animation for SkilletAnim {
         }
 
         // 4. Sunny-side-up Egg inside the skillet
+        let sizzle_tick = tick(t, 8.0);
         let egg_rx = (pan_rx / 2 - 1).clamp(4, 7);
         let egg_ry = (pan_ry - 1).clamp(2, 3);
         for dy in -egg_ry..=egg_ry {
@@ -389,7 +399,8 @@ impl Animation for SkilletAnim {
                         surf.set_glyph(x, y, ch, Some(fg), ATTR_BOLD);
                     } else if dist > 0.86 {
                         // Lacy crispy brown edge
-                        let sizzle_ch = if ((dx + dy + (t * 8.0) as i32) & 1) == 0 {
+                        let sizzle_ch = if (dx.wrapping_add(dy).wrapping_add(sizzle_tick) & 1) == 0
+                        {
                             '▒'
                         } else {
                             '~'
@@ -463,7 +474,6 @@ impl Animation for SkilletAnim {
             } else {
                 ('.', ATTR_DIM)
             };
-            let _ = lerp_rgb;
             surf.set_glyph(sx, sy, ch, Some(fg), attr);
         }
     }

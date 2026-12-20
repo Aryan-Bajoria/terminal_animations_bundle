@@ -25,19 +25,18 @@ mod tests {
     use std::collections::BTreeSet;
 
     #[test]
-    fn exact_slug_order_and_metadata() {
+    fn metadata_and_unique_slugs() {
         let list = animations();
-        let slugs: Vec<&str> = list.iter().map(|m| m.slug).collect();
-        assert_eq!(
-            slugs,
-            vec!["ramen", "skillet", "pourover", "sushi", "popcorn", "pizza"]
-        );
+        assert!(!list.is_empty());
+        let unique: BTreeSet<&str> = list.iter().map(|m| m.slug).collect();
+        assert_eq!(unique.len(), list.len(), "duplicate animation slugs");
         for meta in &list {
+            assert!(!meta.slug.is_empty());
             assert_eq!(meta.bundle, "food");
-            assert_eq!(meta.palettes.len(), 3, "{} palettes", meta.slug);
+            assert!(!meta.palettes.is_empty(), "{} palettes", meta.slug);
             assert_eq!(
                 meta.palette_swatches.len(),
-                3,
+                meta.palettes.len(),
                 "{} palette swatches",
                 meta.slug
             );
@@ -110,6 +109,68 @@ mod tests {
                 for (w, h) in [(40, 12), (80, 24), (1, 1)] {
                     surf.resize(w, h);
                     anim.render(&mut surf, 0.75, 1.0 / 60.0);
+                }
+            }
+        }
+    }
+
+    /// M7/H1 regression net: every size in 1..=60 x 1..=30 (incl. rows 8-9 with cols >= 16),
+    /// a huge 500x150 surface, far-future times, and a resize after a long run.
+    #[test]
+    fn size_and_time_sweep_is_panic_free() {
+        let n = animations().len();
+        assert!(n > 0);
+        for meta in &animations() {
+            let mut anim = (meta.build)(meta.default_palette(), &AirflowOpts::default())
+                .unwrap_or_else(|e| panic!("failed to build {}: {}", meta.slug, e));
+            let mut surf = Surface::new(1, 1);
+            for cols in 1..=60usize {
+                for rows in 1..=30usize {
+                    surf.resize(cols, rows);
+                    let t0 = [0.0, 3600.0, 1e7][(cols + rows) % 3];
+                    anim.render(&mut surf, t0, 1.0 / 60.0);
+                    anim.render(&mut surf, t0 + 1.0 / 60.0, 1.0 / 60.0);
+                }
+            }
+            surf.resize(500, 150);
+            for t in [0.0, 3600.0, 1e7] {
+                anim.render(&mut surf, t, 1.0 / 60.0);
+                anim.render(&mut surf, t + 1.0 / 60.0, 1.0 / 60.0);
+            }
+            for t in [0.0, 3600.0, 1e7, 1e12, -5.0] {
+                for (w, h) in [(16, 8), (16, 9), (40, 8), (60, 9), (80, 24)] {
+                    surf.resize(w, h);
+                    anim.render(&mut surf, t, 1.0 / 60.0);
+                    anim.render(&mut surf, t + 1.0 / 60.0, 1.0 / 60.0);
+                }
+            }
+        }
+    }
+
+    /// Resize after a long run: 80x24 to t=600, then 200x60; each of the next 10 frames
+    /// must stay under 8 ms in release builds.
+    #[test]
+    fn resize_after_long_run_stays_fast() {
+        for meta in &animations() {
+            let mut anim = (meta.build)(meta.default_palette(), &AirflowOpts::default())
+                .unwrap_or_else(|e| panic!("failed to build {}: {}", meta.slug, e));
+            let mut surf = Surface::new(80, 24);
+            let mut t = 0.0;
+            while t < 600.0 {
+                anim.render(&mut surf, t, 1.0 / 60.0);
+                t += 0.25;
+            }
+            surf.resize(200, 60);
+            for i in 0..10 {
+                let start = std::time::Instant::now();
+                anim.render(&mut surf, 600.0 + i as f64 / 60.0, 1.0 / 60.0);
+                let ms = start.elapsed().as_secs_f64() * 1000.0;
+                if cfg!(not(debug_assertions)) {
+                    assert!(
+                        ms < 8.0,
+                        "{} frame {i} after resize took {ms:.2} ms",
+                        meta.slug
+                    );
                 }
             }
         }

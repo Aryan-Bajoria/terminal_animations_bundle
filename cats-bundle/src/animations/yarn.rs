@@ -1,6 +1,6 @@
 use anim_core::{
-    braille_char, build_oklab_lut, lerp_rgb, AirflowOpts, AnimError, Animation, AnimationMeta, Rgb,
-    Surface, ATTR_BOLD, ATTR_DIM, ATTR_NORMAL, BRAILLE_BIT,
+    braille_char, build_oklab_lut, lerp_rgb, tick, AirflowOpts, AnimError, Animation,
+    AnimationMeta, Rgb, Surface, ATTR_BOLD, ATTR_DIM, ATTR_NORMAL, BRAILLE_BIT,
 };
 
 use super::common::{draw_floor_line, draw_tinted_line, SeededRng};
@@ -86,6 +86,9 @@ struct YarnUnravel {
     trail: Vec<(f64, f64)>,
     braille_mask: Vec<u8>,
     braille_fresh: Vec<f64>,
+    /// L2: cell indices set this frame, so clearing and drawing touch only the thread
+    /// instead of three full-surface passes.
+    braille_touched: Vec<usize>,
 
     ball_x: f64,
     ball_y: f64,
@@ -115,6 +118,7 @@ impl YarnUnravel {
             trail: Vec::with_capacity(TRAIL_CAP),
             braille_mask: Vec::new(),
             braille_fresh: Vec::new(),
+            braille_touched: Vec::new(),
             ball_x: 20.0,
             ball_y: 20.0,
             ball_vx: 0.0,
@@ -130,9 +134,25 @@ impl YarnUnravel {
     fn ensure_buffers(&mut self, cols: usize, rows: usize) {
         let needed = cols * rows;
         if self.braille_mask.len() != needed {
+            // Buffers are all-zero except touched cells; clear those before reshaping.
+            self.clear_touched();
             self.braille_mask.resize(needed, 0);
             self.braille_fresh.resize(needed, 0.0);
+            // Each segment plots at most 65 cells, and there are < TRAIL_CAP segments.
+            let cap = needed.min(TRAIL_CAP * 65);
+            if self.braille_touched.capacity() < cap {
+                self.braille_touched
+                    .reserve_exact(cap - self.braille_touched.len());
+            }
         }
+    }
+
+    fn clear_touched(&mut self) {
+        for &idx in &self.braille_touched {
+            self.braille_mask[idx] = 0;
+            self.braille_fresh[idx] = 0.0;
+        }
+        self.braille_touched.clear();
     }
 
     fn reset_cycle(&mut self, cols: usize, rows: usize, cycle_idx: u64) {
@@ -299,6 +319,9 @@ impl YarnUnravel {
             let sub_x = (px % 2) as usize;
             let sub_y = (py % 4) as usize;
             let idx = cy * self.cols + cx;
+            if self.braille_mask[idx] == 0 {
+                self.braille_touched.push(idx);
+            }
             self.braille_mask[idx] |= BRAILLE_BIT[sub_y][sub_x];
             if freshness > self.braille_fresh[idx] {
                 self.braille_fresh[idx] = freshness;
@@ -307,8 +330,7 @@ impl YarnUnravel {
     }
 
     fn render_thread(&mut self, surf: &mut Surface) {
-        self.braille_mask.fill(0);
-        self.braille_fresh.fill(0.0);
+        self.clear_touched();
 
         let n = self.trail.len();
         if n < 2 {
@@ -323,24 +345,21 @@ impl YarnUnravel {
         }
 
         let yarn_max = self.yarn_lut.len() - 1;
-        for cy in 0..self.rows {
-            for cx in 0..self.cols {
-                let idx = cy * self.cols + cx;
-                let mask = self.braille_mask[idx];
-                if mask != 0 {
-                    let f = self.braille_fresh[idx];
-                    let ch = braille_char(mask);
-                    let col = self.yarn_lut[((f * yarn_max as f64) as usize).min(yarn_max)];
-                    let attrs = if f > 0.82 {
-                        ATTR_BOLD
-                    } else if f > 0.35 {
-                        ATTR_NORMAL
-                    } else {
-                        ATTR_DIM
-                    };
-                    surf.set_glyph(cx as i32, cy as i32, ch, Some(col), attrs);
-                }
-            }
+        let cols = self.cols.max(1);
+        for &idx in &self.braille_touched {
+            let mask = self.braille_mask[idx];
+            let f = self.braille_fresh[idx];
+            let ch = braille_char(mask);
+            let col = self.yarn_lut[((f * yarn_max as f64) as usize).min(yarn_max)];
+            let attrs = if f > 0.82 {
+                ATTR_BOLD
+            } else if f > 0.35 {
+                ATTR_NORMAL
+            } else {
+                ATTR_DIM
+            };
+            let (cx, cy) = (idx % cols, idx / cols);
+            surf.set_glyph(cx as i32, cy as i32, ch, Some(col), attrs);
         }
     }
 
@@ -392,7 +411,7 @@ impl YarnUnravel {
         let cat_hi = self.cat_lut[self.cat_lut.len() - 1];
 
         let batting = self.bat_anim > 0.2;
-        let trot_step = ((t * 10.0) as i32) & 1;
+        let trot_step = tick(t, 10.0) & 1;
 
         let sprite: [&str; 4] = if self.phase == YarnPhase::Tangled {
             [

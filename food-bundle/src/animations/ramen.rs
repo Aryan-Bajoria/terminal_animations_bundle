@@ -1,6 +1,6 @@
 use anim_core::{
-    build_oklab_lut, hash2d, lerp_rgb, smoothstep, value_noise2d, AirflowOpts, AnimError,
-    Animation, AnimationMeta, Rgb, Surface, ATTR_BOLD, ATTR_DIM, ATTR_NORMAL,
+    build_oklab_lut, hash2d, lerp_rgb, tick, value_noise2d, AirflowOpts, AnimError, Animation,
+    AnimationMeta, Rgb, Surface, ATTR_BOLD, ATTR_DIM, ATTR_NORMAL, TICK_PERIOD,
 };
 use std::f64::consts::TAU;
 
@@ -197,6 +197,14 @@ impl RamenAnim {
 
 impl Animation for RamenAnim {
     fn render(&mut self, surf: &mut Surface, t: f64, _dt: f64) {
+        // M2/M3: noise inputs use a wrapped time so `t * k` never nears i32 range.
+        let tn = if t.is_finite() {
+            t.rem_euclid(TICK_PERIOD)
+        } else {
+            0.0
+        };
+        let steam_tick = tick(t, 3.0);
+        let strand_tick = tick(t, 6.0);
         surf.clear_back(None);
         let cols_u = surf.cols;
         let rows_u = surf.rows;
@@ -243,8 +251,8 @@ impl Animation for RamenAnim {
             for y in steam_top..=steam_bot {
                 let h_norm = ((steam_bot - y) as f64 / steam_span).clamp(0.0, 1.0);
                 let wave = value_noise2d(
-                    wisp.dx as f64 * 0.18 + t * 0.4,
-                    y as f64 * 0.3 - t * 1.8,
+                    wisp.dx as f64 * 0.18 + tn * 0.4,
+                    y as f64 * 0.3 - tn * 1.8,
                     19,
                 );
                 let density = (1.0 - h_norm * 0.78)
@@ -262,7 +270,7 @@ impl Animation for RamenAnim {
                 let (ch, attr) = if h_norm < 0.30 && density > 0.62 {
                     ('~', ATTR_NORMAL)
                 } else if density > 0.56 {
-                    let g = if ((y + wisp.dx + (t * 3.0) as i32) & 1) == 0 {
+                    let g = if (y.wrapping_add(wisp.dx).wrapping_add(steam_tick) & 1) == 0 {
                         '('
                     } else {
                         ')'
@@ -321,7 +329,7 @@ impl Animation for RamenAnim {
         // Broth surface at rim_y
         for dx in -rim_inner_rx..=rim_inner_rx {
             let x = cx + dx;
-            let n = value_noise2d(dx as f64 * 0.25 + t * 0.9, t * 1.4, 53);
+            let n = value_noise2d(dx as f64 * 0.25 + tn * 0.9, tn * 1.4, 53);
             let ripple = 0.5 + 0.5 * (dx as f64 * 0.45 - t * 2.6).sin();
             let b_val = (0.35 + 0.45 * n + 0.20 * ripple).clamp(0.0, 1.0);
             let fg = self.broth_lut[((b_val * br_max as f64) as usize).min(br_max)];
@@ -481,7 +489,7 @@ impl Animation for RamenAnim {
                     let n_col = self.noodle_lut
                         [(((0.45 + 0.55 * (1.0 - frac * 0.4)) * n_max as f64) as usize).min(n_max)];
                     let ch = if s_idx == 1 {
-                        if ((y + (t * 6.0) as i32) & 1) == 0 {
+                        if (y.wrapping_add(strand_tick) & 1) == 0 {
                             '∫'
                         } else {
                             '~'
@@ -569,7 +577,6 @@ impl Animation for RamenAnim {
             Some(self.noodle_lut[n_max]),
             ATTR_BOLD,
         );
-        let _ = smoothstep(0.0, 1.0, lift_frac);
     }
 }
 
