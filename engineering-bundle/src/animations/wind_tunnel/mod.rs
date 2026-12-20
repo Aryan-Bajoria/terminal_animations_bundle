@@ -6,6 +6,7 @@ pub mod native;
 pub mod raster;
 
 use std::env;
+use std::fmt::Write as FmtWrite;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -188,20 +189,37 @@ enum ActiveView {
     Text(View),
 }
 
-type ViewKey = (
-    (usize, usize),
-    u64,
-    u64,
-    u64,
-    RenderMode,
-    (ModelSource, i32),
-);
+fn truncate_chars(s: &str, max_chars: usize) -> &str {
+    match s.char_indices().nth(max_chars) {
+        Some((idx, _)) => &s[..idx],
+        None => s,
+    }
+}
+
+#[derive(Default)]
+struct HudCache {
+    status_key: Option<(bool, RenderMode, bool, (usize, usize))>,
+    status: String,
+    status_chars: usize,
+    name_key: Option<u64>,
+    name: String,
+    metrics_key: Option<(u64, i32, bool, u64)>,
+    metrics: String,
+    metrics_chars: usize,
+}
+
+type ViewKey = ((usize, usize), u64, u64, u64, RenderMode, u64, i32);
 
 type CachedFlow = ((ModelSource, i32), (Arc<Mesh>, Arc<Flow>));
+type CachedMesh = (ModelSource, Arc<Mesh>, bool);
+
+const MAX_CACHED_MESHES: usize = 16;
+const MAX_CACHED_FLOWS: usize = 16;
 
 struct Tunnel {
     canvas: Option<KittyCanvas>,
     resize_epoch: u64,
+    cached_px_size: Option<(u64, usize, usize, (usize, usize))>,
     modes: Vec<RenderMode>,
     surface_lut: Vec<Rgb>,
     stream_lut: Vec<Rgb>,
@@ -210,6 +228,8 @@ struct Tunnel {
     up: Option<UpAxis>,
     sources: Vec<ModelSource>,
     index: usize,
+    source: ModelSource,
+    model_gen: u64,
     mesh: Arc<Mesh>,
     on_floor: bool,
     az: f64,
@@ -218,7 +238,9 @@ struct Tunnel {
     yaw: i32,
     view: Option<ActiveView>,
     view_key: Option<ViewKey>,
+    mesh_cache: Vec<CachedMesh>,
     flows: Vec<CachedFlow>,
+    hud: HudCache,
     message: String,
     message_until: f64,
     last_t: f64,
@@ -282,14 +304,17 @@ impl Tunnel {
         };
 
         let (mesh, on_floor) = Self::load_source(&source, up)?;
+        let mesh = Arc::new(mesh);
         if !sources.contains(&source) {
             sources.push(source.clone());
         }
         let index = sources.iter().position(|s| s == &source).unwrap_or(0);
+        let mesh_cache = vec![(source.clone(), Arc::clone(&mesh), on_floor)];
 
         Ok(Self {
             canvas,
             resize_epoch: 0,
+            cached_px_size: None,
             modes,
             surface_lut,
             stream_lut,
@@ -298,7 +323,9 @@ impl Tunnel {
             up,
             sources,
             index,
-            mesh: Arc::new(mesh),
+            source,
+            model_gen: 1,
+            mesh,
             on_floor,
             az: DEFAULT_AZ,
             el: DEFAULT_EL,
@@ -306,7 +333,9 @@ impl Tunnel {
             yaw: 0,
             view: None,
             view_key: None,
+            mesh_cache,
             flows: Vec::new(),
+            hud: HudCache::default(),
             message: String::new(),
             message_until: 0.0,
             last_t: 0.0,
@@ -332,20 +361,38 @@ impl Tunnel {
         }
     }
 
+    fn load_cached_source(&mut self, source: &ModelSource) -> Result<(Arc<Mesh>, bool), AnimError> {
+        if let Some(pos) = self.mesh_cache.iter().position(|(s, _, _)| s == source) {
+            let entry = self.mesh_cache.remove(pos);
+            let res = (Arc::clone(&entry.1), entry.2);
+            self.mesh_cache.push(entry);
+            return Ok(res);
+        }
+        let (mesh, on_floor) = Self::load_source(source, self.up)?;
+        let mesh = Arc::new(mesh);
+        self.mesh_cache
+            .push((source.clone(), Arc::clone(&mesh), on_floor));
+        if self.mesh_cache.len() > MAX_CACHED_MESHES {
+            self.mesh_cache.remove(0);
+        }
+        Ok((mesh, on_floor))
+    }
+
     fn next_model(&mut self) {
         if self.sources.is_empty() {
             return;
         }
         let mut idx = (self.index + 1) % self.sources.len();
         loop {
-            let source = self.sources[idx].clone();
-            match Self::load_source(&source, self.up) {
+            let Some(source) = self.sources.get(idx).cloned() else {
+                return;
+            };
+            match self.load_cached_source(&source) {
                 Ok((mesh, on_floor)) => {
-                    if let ModelSource::File(_) = source {
-                        self.flows.retain(|(k, _)| k.0 != source);
-                    }
                     self.index = idx;
-                    self.mesh = Arc::new(mesh);
+                    self.source = source;
+                    self.model_gen = self.model_gen.wrapping_add(1);
+                    self.mesh = mesh;
                     self.on_floor = on_floor;
                     self.yaw = 0;
                     return;
@@ -356,6 +403,7 @@ impl Tunnel {
                     self.message_until = self.last_t + 3.0;
                     self.sources.remove(idx);
                     if self.sources.is_empty() {
+                        self.index = 0;
                         return;
                     }
                     idx %= self.sources.len();
@@ -365,7 +413,7 @@ impl Tunnel {
     }
 
     fn draw_hud(
-        &self,
+        &mut self,
         surf: &mut Surface,
         flow: &Flow,
         mode: RenderMode,
@@ -376,55 +424,84 @@ impl Tunnel {
         surf.clear_row(0);
         surf.clear_row(rows - 1);
 
-        let status = if self.paused {
-            "PAUSED".to_string()
-        } else if mode == RenderMode::Pixels {
-            format!("HD {}×{}", size.0, size.1)
-        } else if mode == RenderMode::Braille {
-            "BRAILLE".to_string()
-        } else if surf.truecolor {
-            "TRUECOLOR".to_string()
-        } else {
-            "HALF-BLOCK".to_string()
-        };
+        let status_key = (self.paused, mode, surf.truecolor, size);
+        if self.hud.status_key != Some(status_key) {
+            self.hud.status.clear();
+            if self.paused {
+                self.hud.status.push_str("PAUSED");
+            } else if mode == RenderMode::Pixels {
+                let _ = write!(&mut self.hud.status, "HD {}×{}", size.0, size.1);
+            } else if mode == RenderMode::Braille {
+                self.hud.status.push_str("BRAILLE");
+            } else if surf.truecolor {
+                self.hud.status.push_str("TRUECOLOR");
+            } else {
+                self.hud.status.push_str("HALF-BLOCK");
+            }
+            self.hud.status_chars = self.hud.status.chars().count();
+            self.hud.status_key = Some(status_key);
+        }
 
         surf.draw_text(1, 0, "WIND TUNNEL", Some(LIGHT), None, 1);
-        let status_len = status.chars().count();
+        let status_len = self.hud.status_chars;
         surf.draw_text(
             cols as i32 - status_len as i32 - 1,
             0,
-            &status,
+            &self.hud.status,
             Some(MUTED),
             None,
             0,
         );
 
-        let name = if matches!(&self.sources[self.index], ModelSource::Preset(s) if s == "wing") {
-            "NACA 4417".to_string()
-        } else {
-            terminal_label(&self.mesh.name).to_uppercase()
-        };
+        if self.hud.name_key != Some(self.model_gen) {
+            self.hud.name.clear();
+            if matches!(&self.source, ModelSource::Preset(s) if s == "wing") {
+                self.hud.name.push_str("NACA 4417");
+            } else {
+                for c in self.mesh.name.chars() {
+                    if is_wide_or_combining_or_control(c) {
+                        self.hud.name.push('?');
+                    } else {
+                        for uc in c.to_uppercase() {
+                            self.hud.name.push(uc);
+                        }
+                    }
+                }
+            }
+            self.hud.name_key = Some(self.model_gen);
+        }
         let max_name = cols.saturating_sub(17 + status_len);
-        let name_trunc: String = name.chars().take(max_name).collect();
+        let name_trunc = truncate_chars(&self.hud.name, max_name);
         let name_color = self.surface_lut[self.surface_lut.len().saturating_sub(3)];
-        surf.draw_text(15, 0, &name_trunc, Some(name_color), None, 1);
+        surf.draw_text(15, 0, name_trunc, Some(name_color), None, 1);
 
         let y = (rows - 1) as i32;
-        let mut metrics = format!("Cd~ {:.2}  ·  {:03}°", flow.cd, self.yaw);
-        if cols >= 90 {
-            metrics.push_str(&format!("  ·  A {:.3}", flow.a_ref));
+        let show_area = cols >= 90;
+        let metrics_key = (flow.cd.to_bits(), self.yaw, show_area, flow.a_ref.to_bits());
+        if self.hud.metrics_key != Some(metrics_key) {
+            self.hud.metrics.clear();
+            let _ = write!(
+                &mut self.hud.metrics,
+                "Cd~ {:.2}  ·  {:03}°",
+                flow.cd, self.yaw
+            );
+            if show_area {
+                let _ = write!(&mut self.hud.metrics, "  ·  A {:.3}", flow.a_ref);
+            }
+            self.hud.metrics_chars = self.hud.metrics.chars().count();
+            self.hud.metrics_key = Some(metrics_key);
         }
-        let metrics_len = metrics.chars().count() as i32;
+        let metrics_len = self.hud.metrics_chars as i32;
         let right = cols as i32 - 1 - metrics_len;
-        surf.draw_text(right, y, &metrics, Some(LIGHT), None, 1);
+        surf.draw_text(right, y, &self.hud.metrics, Some(LIGHT), None, 1);
 
         if !self.message.is_empty() && t < self.message_until {
             let max_msg = (right - 2).max(0) as usize;
-            let msg_trunc: String = self.message.chars().take(max_msg).collect();
+            let msg_trunc = truncate_chars(&self.message, max_msg);
             surf.draw_text(
                 1,
                 y,
-                &msg_trunc,
+                msg_trunc,
                 Some(*self.surface_lut.last().unwrap_or(&LIGHT)),
                 None,
                 0,
@@ -464,8 +541,9 @@ impl Animation for Tunnel {
             if let Some(ref mut canvas) = self.canvas {
                 if surf.is_preview {
                     canvas.clear();
-                } else {
-                    surf.set_graphics(canvas.clear(), Vec::new());
+                } else if canvas.has_live() {
+                    canvas.clear_into(surf.graphics_buf_mut());
+                    surf.set_graphics_cleanup(&[]);
                 }
             }
             self.view = None;
@@ -481,7 +559,6 @@ impl Animation for Tunnel {
             return;
         }
 
-        let flow_key = (self.sources[self.index].clone(), self.yaw);
         let mode = if surf.no_color {
             RenderMode::Braille
         } else if surf.is_preview && self.mode == RenderMode::Pixels {
@@ -492,12 +569,26 @@ impl Animation for Tunnel {
 
         if surf.is_preview {
             if let Some(ref mut canvas) = self.canvas {
-                canvas.clear();
+                if canvas.has_live() {
+                    canvas.clear();
+                }
             }
         }
 
         let size = if mode == RenderMode::Pixels {
-            kitty::pixel_size(surf.cols, surf.rows)
+            if let Some((ep, c, r, sz)) = self.cached_px_size {
+                if ep == surf.resize_epoch && c == surf.cols && r == surf.rows {
+                    sz
+                } else {
+                    let sz = kitty::pixel_size(surf.cols, surf.rows);
+                    self.cached_px_size = Some((surf.resize_epoch, surf.cols, surf.rows, sz));
+                    sz
+                }
+            } else {
+                let sz = kitty::pixel_size(surf.cols, surf.rows);
+                self.cached_px_size = Some((surf.resize_epoch, surf.cols, surf.rows, sz));
+                sz
+            }
         } else {
             (surf.cols, surf.rows)
         };
@@ -507,10 +598,15 @@ impl Animation for Tunnel {
             self.el.to_bits(),
             self.zoom.to_bits(),
             mode,
-            flow_key.clone(),
+            self.model_gen,
+            self.yaw,
         );
 
-        let (mesh, flow) = if let Some(pos) = self.flows.iter().position(|(k, _)| k == &flow_key) {
+        let (mesh, flow) = if let Some(pos) = self
+            .flows
+            .iter()
+            .position(|(k, _)| k.0 == self.source && k.1 == self.yaw)
+        {
             let entry = self.flows.remove(pos);
             let pair = (Arc::clone(&entry.1 .0), Arc::clone(&entry.1 .1));
             self.flows.push(entry);
@@ -525,28 +621,45 @@ impl Animation for Tunnel {
                 Arc::clone(&self.mesh)
             };
             let flow = Arc::new(build_flow(&mesh));
-            self.flows
-                .push((flow_key, (Arc::clone(&mesh), Arc::clone(&flow))));
-            if self.flows.len() > 4 {
+            self.flows.push((
+                (self.source.clone(), self.yaw),
+                (Arc::clone(&mesh), Arc::clone(&flow)),
+            ));
+            if self.flows.len() > MAX_CACHED_FLOWS {
                 self.flows.remove(0);
             }
             (mesh, flow)
         };
 
-        if self.view.is_none() || self.view_key.as_ref() != Some(&view_key) {
+        if self.view.is_none() || self.view_key != Some(view_key) {
             if mode == RenderMode::Pixels {
-                self.view = Some(ActiveView::Pixels(PixelView::new(
-                    &mesh,
-                    &flow,
-                    size.0,
-                    size.1,
-                    self.az,
-                    self.el,
-                    self.zoom,
-                    &self.surface_lut,
-                    &self.stream_lut,
-                    self.frame,
-                )));
+                if let Some(ActiveView::Pixels(ref mut pv)) = self.view {
+                    pv.rebuild(
+                        &mesh,
+                        &flow,
+                        size.0,
+                        size.1,
+                        self.az,
+                        self.el,
+                        self.zoom,
+                        &self.surface_lut,
+                        &self.stream_lut,
+                        self.frame,
+                    );
+                } else {
+                    self.view = Some(ActiveView::Pixels(PixelView::new(
+                        &mesh,
+                        &flow,
+                        size.0,
+                        size.1,
+                        self.az,
+                        self.el,
+                        self.zoom,
+                        &self.surface_lut,
+                        &self.stream_lut,
+                        self.frame,
+                    )));
+                }
                 surf.clear_back(None);
             } else {
                 self.view = Some(ActiveView::Text(View::new(
@@ -573,16 +686,20 @@ impl Animation for Tunnel {
                         self.resize_epoch = surf.resize_epoch;
                         canvas.invalidate();
                     }
-                    let frame = canvas.update(pv, self.motion_t, surf.cols, surf.rows);
-                    if !frame.is_empty() {
-                        surf.set_graphics(frame, canvas.cleanup());
+                    let (cols, rows) = (surf.cols, surf.rows);
+                    let buf = surf.graphics_buf_mut();
+                    let before = buf.len();
+                    canvas.update_into(pv, self.motion_t, cols, rows, buf);
+                    if buf.len() > before {
+                        surf.set_graphics_cleanup(canvas.cleanup_bytes());
                     }
                 }
             }
             Some(ActiveView::Text(tv)) => {
                 if let Some(ref mut canvas) = self.canvas {
-                    if !surf.is_preview && !canvas.cleanup().is_empty() {
-                        surf.set_graphics(canvas.clear(), Vec::new());
+                    if !surf.is_preview && canvas.has_live() {
+                        canvas.clear_into(surf.graphics_buf_mut());
+                        surf.set_graphics_cleanup(&[]);
                     }
                 }
                 tv.write(surf, self.motion_t);
@@ -747,5 +864,201 @@ mod tests {
             anim.on_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
             None
         );
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_wind_tunnel_perf() {
+        use std::time::Instant;
+        let (factory, on_floor) = get_preset("wing").unwrap();
+        let mesh = Arc::new(prepare(&factory(), on_floor, 0.0).unwrap());
+        let flow = Arc::new(build_flow(&mesh));
+        let surface_lut = build_oklab_lut(&CFD_SURFACE, 64);
+        let stream_lut = build_oklab_lut(&CFD_STREAM, 64);
+
+        // 1. Arrow keypress (PixelView rebuild) at 1280x720
+        let t0 = Instant::now();
+        let mut pv = PixelView::new(
+            &mesh,
+            &flow,
+            1280,
+            720,
+            DEFAULT_AZ,
+            DEFAULT_EL,
+            DEFAULT_ZOOM,
+            &surface_lut,
+            &stream_lut,
+            CFD_FRAME,
+        );
+        let first_pv = t0.elapsed();
+        let mut az = DEFAULT_AZ;
+        let t0 = Instant::now();
+        for _ in 0..10 {
+            az = (az + 15.0).rem_euclid(360.0);
+            pv.rebuild(
+                &mesh,
+                &flow,
+                1280,
+                720,
+                az,
+                DEFAULT_EL,
+                DEFAULT_ZOOM,
+                &surface_lut,
+                &stream_lut,
+                CFD_FRAME,
+            );
+        }
+        let arrow_1280 = t0.elapsed() / 10;
+
+        // 2. Kitty overlay encode at 1280x720 (60 frames)
+        let mut canvas = KittyCanvas::new();
+        let mut out = Vec::new();
+        canvas.update_into(&mut pv, 0.0, 140, 42, &mut out);
+        let mut total_bytes = 0usize;
+        let t0 = Instant::now();
+        for i in 1..=60 {
+            out.clear();
+            canvas.update_into(&mut pv, i as f64 * (1.0 / 60.0), 140, 42, &mut out);
+            total_bytes += out.len();
+        }
+        let kitty_ov = t0.elapsed() / 60;
+
+        // 3. Tunnel keypresses (m cycle & ] yaw) in Pixels mode (720x396)
+        let mut tunnel = Tunnel::new("cfd", Some("wing"), RenderMode::Halfblock, None).unwrap();
+        tunnel.canvas = Some(KittyCanvas::new());
+        tunnel.mode = RenderMode::Pixels;
+        let mut surf = Surface::new(80, 24);
+        tunnel.render(&mut surf, 0.0, 0.016);
+
+        // Arrow keypress through Tunnel::render
+        let t0 = Instant::now();
+        for i in 1..=10 {
+            tunnel.on_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+            tunnel.render(&mut surf, i as f64 * 0.05, 0.016);
+        }
+        let arrow_tunnel = t0.elapsed() / 10;
+
+        // ']' yaw keypress (4 cold, then 4 repeat)
+        let t0 = Instant::now();
+        for i in 0..4 {
+            tunnel.on_key(KeyEvent::new(KeyCode::Char(']'), KeyModifiers::NONE));
+            tunnel.render(&mut surf, 1.0 + i as f64 * 0.05, 0.016);
+        }
+        let yaw_cold = t0.elapsed() / 4;
+        let t0 = Instant::now();
+        for i in 0..4 {
+            tunnel.on_key(KeyEvent::new(KeyCode::Char(']'), KeyModifiers::NONE));
+            tunnel.render(&mut surf, 2.0 + i as f64 * 0.05, 0.016);
+        }
+        let yaw_warm = t0.elapsed() / 4;
+
+        // 'm' model cycle (4 cold, then 4 repeat)
+        let t0 = Instant::now();
+        for i in 0..4 {
+            tunnel.on_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
+            tunnel.render(&mut surf, 3.0 + i as f64 * 0.05, 0.016);
+        }
+        let m_cold = t0.elapsed() / 4;
+        let t0 = Instant::now();
+        for i in 0..4 {
+            tunnel.on_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
+            tunnel.render(&mut surf, 4.0 + i as f64 * 0.05, 0.016);
+        }
+        let m_warm = t0.elapsed() / 4;
+
+        eprintln!("BENCH_AFTER first_pv_1280={:.2}ms arrow_1280={:.2}ms kitty_ov_1280={:.2}ms ({}B/f) arrow_720={:.2}ms yaw_cold={:.2}ms yaw_warm={:.2}ms m_cold={:.2}ms m_warm={:.2}ms",
+            first_pv.as_secs_f64() * 1e3,
+            arrow_1280.as_secs_f64() * 1e3,
+            kitty_ov.as_secs_f64() * 1e3,
+            total_bytes / 60,
+            arrow_tunnel.as_secs_f64() * 1e3,
+            yaw_cold.as_secs_f64() * 1e3,
+            yaw_warm.as_secs_f64() * 1e3,
+            m_cold.as_secs_f64() * 1e3,
+            m_warm.as_secs_f64() * 1e3,
+        );
+    }
+
+    #[test]
+    fn empty_sources_does_not_panic() {
+        let mut tunnel = Tunnel::new("cfd", Some("wing"), RenderMode::Halfblock, None).unwrap();
+        tunnel.sources = vec![ModelSource::File(PathBuf::from(
+            "/nonexistent/wind_tunnel_missing_model_12345.obj",
+        ))];
+        tunnel.index = 0;
+        tunnel.next_model();
+        assert!(tunnel.sources.is_empty());
+        let mut surf = Surface::new(80, 24);
+        tunnel.render(&mut surf, 0.0, 0.016);
+        tunnel.next_model();
+        tunnel.render(&mut surf, 0.5, 0.016);
+    }
+
+    #[test]
+    fn kitty_skips_unchanged_overlay_and_reuses_buffers() {
+        let (factory, on_floor) = get_preset("wing").unwrap();
+        let mesh = Arc::new(prepare(&factory(), on_floor, 0.0).unwrap());
+        let flow = Arc::new(build_flow(&mesh));
+        let surface_lut = build_oklab_lut(&CFD_SURFACE, 64);
+        let stream_lut = build_oklab_lut(&CFD_STREAM, 64);
+        let mut pv = PixelView::new(
+            &mesh,
+            &flow,
+            320,
+            180,
+            DEFAULT_AZ,
+            DEFAULT_EL,
+            DEFAULT_ZOOM,
+            &surface_lut,
+            &stream_lut,
+            CFD_FRAME,
+        );
+        let mut canvas = KittyCanvas::new();
+        let mut out = Vec::new();
+        canvas.update_into(&mut pv, 0.0, 80, 24, &mut out);
+        assert!(!out.is_empty());
+        assert!(canvas.has_live());
+        // Same timestamp -> skipped
+        out.clear();
+        canvas.update_into(&mut pv, 0.0, 80, 24, &mut out);
+        assert!(out.is_empty());
+        // Tiny dt below 60 fps cap -> skipped
+        out.clear();
+        canvas.update_into(&mut pv, 0.001, 80, 24, &mut out);
+        assert!(out.is_empty());
+        // Later timestamp -> emits overlay
+        out.clear();
+        canvas.update_into(&mut pv, 0.25, 80, 24, &mut out);
+        assert!(!out.is_empty());
+        // Cleanup bytes are non-empty while live, empty after clear
+        assert!(!canvas.cleanup_bytes().is_empty());
+        out.clear();
+        canvas.clear_into(&mut out);
+        assert!(!out.is_empty());
+        assert!(!canvas.has_live());
+        assert!(canvas.cleanup_bytes().is_empty());
+    }
+
+    #[test]
+    fn text_mode_size_time_and_resize_sweep() {
+        let opts = AirflowOpts {
+            model: Some("wing".to_string()),
+            render: Some(RenderMode::Halfblock),
+            up: None,
+        };
+        let mut anim = build("cfd", &opts).unwrap();
+        for (cols, rows) in [(1, 1), (39, 11), (40, 12), (80, 24), (200, 60)] {
+            let mut surf = Surface::new(cols, rows);
+            for t in [0.0, 3600.0, 1e7] {
+                anim.render(&mut surf, t, 0.016);
+            }
+        }
+        // Resize after run
+        let mut surf = Surface::new(80, 24);
+        anim.render(&mut surf, 600.0, 0.016);
+        surf.resize(200, 60);
+        for i in 1..=10 {
+            anim.render(&mut surf, 600.0 + i as f64 * 0.016, 0.016);
+        }
     }
 }

@@ -362,13 +362,17 @@ impl View {
         let (Some(pa), Some(pb)) = (self.cam.project(a), self.cam.project(b)) else {
             return;
         };
+        if !(pa.0.is_finite() && pa.1.is_finite() && pb.0.is_finite() && pb.1.is_finite()) {
+            return;
+        }
         let (w, h) = (self.w, self.h);
         let dx = pb.0 - pa.0;
         let dy = pb.1 - pa.1;
-        let n = (dx.abs().max(dy.abs()) as usize) + 1;
-        if n > 8 * (w + h) {
+        let span = dx.abs().max(dy.abs());
+        if !span.is_finite() || span > (8 * (w + h)) as f64 {
             return;
         }
+        let n = (span as usize) + 1;
         let mut last: isize = -1;
         for i in 0..=n {
             let t = i as f64 / n as f64;
@@ -467,9 +471,15 @@ impl View {
                 let (Some(pa), Some(pb)) = (pts[a], pts[a + 1]) else {
                     continue;
                 };
+                if !(pa.0.is_finite() && pa.1.is_finite() && pb.0.is_finite() && pb.1.is_finite()) {
+                    continue;
+                }
+                if pa.0.abs() > 1e7 || pa.1.abs() > 1e7 || pb.0.abs() > 1e7 || pb.1.abs() > 1e7 {
+                    continue;
+                }
                 let dx = pb.0 - pa.0;
                 let dy = pb.1 - pa.1;
-                if dx.abs() + dy.abs() > limit {
+                if !dx.is_finite() || !dy.is_finite() || dx.abs() + dy.abs() > limit {
                     continue;
                 }
                 let n = (dx.abs().max(dy.abs()) as usize) + 1;
@@ -520,14 +530,14 @@ impl View {
             let mut bins = Vec::with_capacity(n_pts);
             for j in 0..n_pts {
                 if j > 0 {
-                    let dx = (xs[j] - xs[j - 1]) as f64;
-                    let dy = (ys[j] - ys[j - 1]) as f64;
+                    let dx = (xs[j].saturating_sub(xs[j - 1])) as f64;
+                    let dy = (ys[j].saturating_sub(ys[j - 1])) as f64;
                     cum.push(cum[j - 1] + dx.hypot(dy));
                 }
                 let a = if j > 1 { j - 2 } else { 0 };
                 let b = if j + 2 < n_pts { j + 2 } else { n_pts - 1 };
-                let tx = xs[b] - xs[a];
-                let ty = ys[b] - ys[a];
+                let tx = xs[b].saturating_sub(xs[a]);
+                let ty = ys[b].saturating_sub(ys[a]);
                 if tx == 0 && ty == 0 {
                     bins.push(bins.last().copied().unwrap_or(0));
                 } else {
@@ -666,22 +676,26 @@ impl View {
                     let mut y0 = line.ys[s];
                     let wobble = line.wks[s];
                     if wobble > 0.05 {
-                        x0 += (wobble
-                            * 2.2
-                            * self.amp
-                            * (t * 5.3 + s as f64 * 0.45 + li as f64).sin())
-                        .round() as i32;
-                        y0 += (wobble
-                            * 1.6
-                            * self.amp
-                            * (t * 4.1 + s as f64 * 0.38 + li as f64 * 1.7).cos())
-                        .round() as i32;
+                        x0 = x0.saturating_add(
+                            (wobble
+                                * 2.2
+                                * self.amp
+                                * (t * 5.3 + s as f64 * 0.45 + li as f64).sin())
+                            .round() as i32,
+                        );
+                        y0 = y0.saturating_add(
+                            (wobble
+                                * 1.6
+                                * self.amp
+                                * (t * 4.1 + s as f64 * 0.38 + li as f64 * 1.7).cos())
+                            .round() as i32,
+                        );
                     }
                     let z = line.zs[s];
                     let color = self.tbl[line.ramps[s]][PACKET - 1];
                     for &(dx, dy) in &self.stamps[line.bins[s]] {
-                        let ox = x0 + dx;
-                        let oy = y0 + dy;
+                        let ox = x0.saturating_add(dx);
+                        let oy = y0.saturating_add(dy);
                         if ox >= 0 && ox < w as i32 && oy >= 0 && oy < h as i32 {
                             let q = oy as usize * w + ox as usize;
                             let zb = self.zbuf[q];

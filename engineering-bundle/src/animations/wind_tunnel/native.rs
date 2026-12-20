@@ -513,13 +513,53 @@ fn clip_segment(a: Pt, b: Pt, eye: Pt, fwd: Pt) -> Option<(Pt, Pt)> {
     }
 }
 
+#[inline]
+fn px_range(lo: f64, hi: f64, max: usize) -> std::ops::Range<usize> {
+    if !lo.is_finite() || !hi.is_finite() || max == 0 {
+        return 0..0;
+    }
+    let a = (lo - 0.5).ceil();
+    let b = (hi - 0.5).ceil();
+    let fmax = max as f64;
+    if b <= 0.0 || a >= fmax {
+        return 0..0;
+    }
+    let start = if a <= 0.0 { 0 } else { a.min(fmax) as usize };
+    let end = if b <= 0.0 { 0 } else { b.min(fmax) as usize };
+    if start >= end {
+        0..0
+    } else {
+        start..end
+    }
+}
+
+#[inline]
+fn floor_ceil_range(lo: f64, hi: f64, max: usize) -> std::ops::Range<usize> {
+    if !lo.is_finite() || !hi.is_finite() || max == 0 {
+        return 0..0;
+    }
+    let a = lo.floor();
+    let b = hi.ceil();
+    let fmax = max as f64;
+    if b <= 0.0 || a >= fmax {
+        return 0..0;
+    }
+    let start = if a <= 0.0 { 0 } else { a.min(fmax) as usize };
+    let end = if b <= 0.0 { 0 } else { b.min(fmax) as usize };
+    if start >= end {
+        0..0
+    } else {
+        start..end
+    }
+}
+
 fn coverage_rows(poly: &[(f64, f64)], w: usize, h: usize) -> Vec<CoverageRow> {
     let mut edges = Vec::new();
     let n = poly.len();
     for i in 0..n {
         let (mut ax, mut ay) = poly[i];
         let (mut bx, mut by) = poly[(i + 1) % n];
-        if ay == by {
+        if !(ax.is_finite() && ay.is_finite() && bx.is_finite() && by.is_finite()) || ay == by {
             continue;
         }
         if ay > by {
@@ -530,13 +570,15 @@ fn coverage_rows(poly: &[(f64, f64)], w: usize, h: usize) -> Vec<CoverageRow> {
     }
     let min_y = poly.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
     let max_y = poly.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
-    let y0 = (min_y.floor() as isize).max(0) as usize;
-    let y1 = (max_y.ceil() as isize).min(h as isize) as usize;
+    let y_range = floor_ceil_range(min_y, max_y, h);
+    if y_range.is_empty() {
+        return Vec::new();
+    }
     let fw = w as f64;
     let nsub = SUBROWS.len() as f64;
     let mut rows = Vec::new();
 
-    for y in y0..y1 {
+    for y in y_range {
         let mut spans: Vec<(f64, f64)> = Vec::with_capacity(SUBROWS.len());
         for &sub in &SUBROWS {
             let py = y as f64 + sub;
@@ -647,6 +689,18 @@ fn homography(src: &[(f64, f64); 4], dst: &[(f64, f64); 4]) -> [f64; 9] {
 
 #[allow(clippy::too_many_arguments)]
 fn wu_line(img: &mut [u32], w: usize, h: usize, p: Pt, q: Pt, rgb: Rgb, mut a0: f64, mut a1: f64) {
+    if !(p.0.is_finite() && p.1.is_finite() && q.0.is_finite() && q.1.is_finite()) {
+        return;
+    }
+    let fw = w as f64;
+    let fh = h as f64;
+    if (p.0 < -1.0 && q.0 < -1.0)
+        || (p.0 > fw + 1.0 && q.0 > fw + 1.0)
+        || (p.1 < -1.0 && q.1 < -1.0)
+        || (p.1 > fh + 1.0 && q.1 > fh + 1.0)
+    {
+        return;
+    }
     let (mut x0, mut y0) = (p.0, p.1);
     let (mut x1, mut y1) = (q.0, q.1);
     let steep = (y1 - y0).abs() > (x1 - x0).abs();
@@ -665,12 +719,18 @@ fn wu_line(img: &mut [u32], w: usize, h: usize, p: Pt, q: Pt, rgb: Rgb, mut a0: 
     }
     let g = (y1 - y0) / dx;
     let (major, minor) = if steep { (h, w) } else { (w, h) };
-    let m0 = ((x0 - 0.5).ceil() as isize).max(0) as usize;
-    let m1 = ((x1 - 0.5).ceil() as isize).min(major as isize) as usize;
+    let range = px_range(x0, x1, major);
+    if range.is_empty() {
+        return;
+    }
+    let minor_f = minor as f64;
     let (r, gg, b) = (rgb.0 as f64, rgb.1 as f64, rgb.2 as f64);
-    for m in m0..m1 {
+    for m in range {
         let t = (m as f64 + 0.5 - x0) / dx;
         let c = y0 + g * (m as f64 + 0.5 - x0) - 0.5;
+        if !c.is_finite() || c < -2.0 || c > minor_f + 1.0 {
+            continue;
+        }
         let i0 = c.floor() as isize;
         let f = c - i0 as f64;
         let a = a0 + (a1 - a0) * t;
@@ -900,6 +960,32 @@ impl TracerPath {
     }
 }
 
+#[derive(Default)]
+struct PixelScratch {
+    img: Vec<u32>,
+    zbuf: Vec<f32>,
+    cbuf: Vec<u8>,
+    sbuf: Vec<u8>,
+    wbuf: Vec<u8>,
+    rmin: Vec<usize>,
+    rmax: Vec<isize>,
+    src: Vec<u32>,
+    rcov: Vec<f32>,
+    rcol: Vec<u8>,
+    touched: Vec<usize>,
+    proj: Vec<Option<Pt>>,
+}
+
+fn lut_hash(lut: &[Rgb]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &(r, g, b) in lut {
+        let v = ((r as u64) << 16) | ((g as u64) << 8) | (b as u64);
+        h ^= v;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h ^ (lut.len() as u64)
+}
+
 pub struct PixelView {
     pub id: u64,
     pub width: usize,
@@ -911,10 +997,16 @@ pub struct PixelView {
     pub ov_height: usize,
     ov: Vec<u8>,
     touched: Vec<usize>,
+    prev_ov: Vec<(usize, u32)>,
+    curr_ov: Vec<(usize, u32)>,
+    ov_changed: bool,
     ov_table: Vec<u32>,
+    ov_table_lut: u64,
+    stamp_key: Option<(usize, u64)>,
     stamp_margin: usize,
     stamps: ArrowPixels,
     paths: Vec<TracerPath>,
+    scratch: PixelScratch,
 }
 
 impl PixelView {
@@ -931,56 +1023,182 @@ impl PixelView {
         stream_lut: &[Rgb],
         frame: Rgb,
     ) -> Self {
+        let mut view = Self {
+            id: 0,
+            width: 0,
+            height: 0,
+            rgba: Vec::new(),
+            ovw: 0,
+            ovh: 0,
+            ov_width: 0,
+            ov_height: 0,
+            ov: Vec::new(),
+            touched: Vec::new(),
+            prev_ov: Vec::new(),
+            curr_ov: Vec::new(),
+            ov_changed: true,
+            ov_table: Vec::new(),
+            ov_table_lut: 0,
+            stamp_key: None,
+            stamp_margin: 0,
+            stamps: Vec::new(),
+            paths: Vec::new(),
+            scratch: PixelScratch::default(),
+        };
+        view.rebuild(
+            mesh,
+            flow,
+            width,
+            height,
+            az,
+            el,
+            zoom,
+            surface_lut,
+            stream_lut,
+            frame,
+        );
+        view
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn rebuild(
+        &mut self,
+        mesh: &Arc<Mesh>,
+        flow: &Arc<Flow>,
+        width: usize,
+        height: usize,
+        az: f64,
+        el: f64,
+        zoom: f64,
+        surface_lut: &[Rgb],
+        stream_lut: &[Rgb],
+        frame: Rgb,
+    ) {
         let cam = Camera::new(width, height, az, el, zoom);
         let n = width * height;
-        let mut img = vec![0u32; n];
-        let mut zbuf = vec![f64::INFINITY; n];
+        let sc = &mut self.scratch;
+        sc.img.clear();
+        sc.img.resize(n, 0);
+        sc.zbuf.clear();
+        sc.zbuf.resize(n, f32::INFINITY);
+        sc.cbuf.resize(n, 0);
+        sc.sbuf.resize(n, 0);
+        sc.wbuf.resize(n, 0);
+        sc.rmin.clear();
+        sc.rmin.resize(height, width);
+        sc.rmax.clear();
+        sc.rmax.resize(height, -1);
+        sc.rcov.resize(n, 0.0);
+        sc.rcol.resize(n, 0);
+        sc.touched.clear();
+        sc.proj.clear();
+        sc.proj.extend(mesh.verts.iter().map(|&v| cam.project(v)));
 
-        Self::render_floor(&mut img, width, height, &cam, flow, frame);
-        let proj: Vec<Option<Pt>> = mesh.verts.iter().map(|&v| cam.project(v)).collect();
+        Self::render_floor(&mut sc.img, width, height, &cam, flow, frame);
         Self::render_body(
-            &mut img,
-            &mut zbuf,
+            &mut sc.img,
+            &mut sc.zbuf,
+            &mut sc.cbuf,
+            &mut sc.sbuf,
+            &mut sc.wbuf,
+            &mut sc.rmin,
+            &mut sc.rmax,
             width,
             height,
             &cam,
             mesh,
             flow,
-            &proj,
+            &sc.proj,
             surface_lut,
         );
-        Self::render_silhouettes(&mut img, &zbuf, width, height, mesh, &proj);
-        let paths = Self::render_streams(&mut img, &zbuf, width, height, &cam, flow, stream_lut);
+        sc.src.clear();
+        sc.src.extend_from_slice(&sc.img);
+        Self::render_silhouettes(
+            &mut sc.img,
+            &sc.src,
+            &sc.zbuf,
+            width,
+            height,
+            mesh,
+            &sc.proj,
+        );
+        let paths = Self::render_streams(
+            &mut sc.img,
+            &sc.zbuf,
+            &mut sc.rcov,
+            &mut sc.rcol,
+            &mut sc.touched,
+            width,
+            height,
+            &cam,
+            flow,
+            stream_lut,
+        );
+        for &i in &sc.touched {
+            sc.rcov[i] = 0.0;
+        }
+        sc.touched.clear();
 
-        let mut rgba = Vec::with_capacity(n * 4);
-        for p in img {
-            rgba.extend_from_slice(&p.to_le_bytes());
+        self.rgba.resize(n * 4, 0);
+        for (dst, &px) in self
+            .rgba
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(sc.img.iter())
+        {
+            *dst = px.to_le_bytes();
         }
 
         let ovw = (width / OVERLAY_SCALE).max(1);
         let ovh = (height / OVERLAY_SCALE).max(1);
-        let ov = vec![0u8; 4 * ovw * ovh];
-        let ov_table = Self::overlay_table(stream_lut);
-        let raw_stamps = arrow_stamps(ovw as f64 / 1200.0, ovw);
-        let stamp_margin = raw_stamps.1;
-        let stamps = arrow_pixels(&raw_stamps.0, &ov_table, stream_lut.len());
-
-        Self {
-            id: NEXT_VIEW_ID.fetch_add(1, Ordering::Relaxed),
-            width,
-            height,
-            rgba,
-            ovw,
-            ovh,
-            ov_width: ovw,
-            ov_height: ovh,
-            ov,
-            touched: Vec::new(),
-            ov_table,
-            stamp_margin,
-            stamps,
-            paths,
+        if self.ovw != ovw || self.ovh != ovh || self.ov.len() != 4 * ovw * ovh {
+            self.ovw = ovw;
+            self.ovh = ovh;
+            self.ov_width = ovw;
+            self.ov_height = ovh;
+            self.ov.clear();
+            self.ov.resize(4 * ovw * ovh, 0);
+            self.touched.clear();
+        } else {
+            for &i in &self.touched {
+                let base = i * 4;
+                self.ov[base] = 0;
+                self.ov[base + 1] = 0;
+                self.ov[base + 2] = 0;
+                self.ov[base + 3] = 0;
+            }
+            self.touched.clear();
         }
+        self.prev_ov.clear();
+        self.curr_ov.clear();
+        self.ov_changed = true;
+
+        let lh = lut_hash(stream_lut);
+        if self.ov_table.is_empty() || self.ov_table_lut != lh {
+            self.ov_table = Self::overlay_table(stream_lut);
+            self.ov_table_lut = lh;
+        }
+        let sk = (ovw, lh);
+        if self.stamp_key != Some(sk) {
+            let raw_stamps = arrow_stamps(ovw as f64 / 1200.0, ovw);
+            self.stamp_margin = raw_stamps.1;
+            self.stamps = arrow_pixels(&raw_stamps.0, &self.ov_table, stream_lut.len());
+            self.stamp_key = Some(sk);
+        }
+
+        self.id = NEXT_VIEW_ID.fetch_add(1, Ordering::Relaxed);
+        self.width = width;
+        self.height = height;
+        self.paths = paths;
+    }
+
+    pub fn overlay_changed(&self) -> bool {
+        self.ov_changed
+    }
+
+    pub fn overlay_bytes(&self) -> &[u8] {
+        &self.ov
     }
 
     fn render_floor(
@@ -1072,11 +1290,17 @@ impl PixelView {
                 }
                 let mut e0 = (a - s0) / ds;
                 let mut e1 = (bnd - s0) / ds;
+                if !e0.is_finite() || !e1.is_finite() {
+                    lo = hi;
+                    continue;
+                }
                 if e0 > e1 {
                     std::mem::swap(&mut e0, &mut e1);
                 }
-                lo = lo.max(e0.ceil() as isize);
-                hi = hi.min(e1.ceil() as isize);
+                let e0c = e0.ceil().clamp(0.0, n as f64) as isize;
+                let e1c = e1.ceil().clamp(0.0, n as f64) as isize;
+                lo = lo.max(e0c);
+                hi = hi.min(e1c);
             }
             if lo >= hi {
                 continue;
@@ -1093,13 +1317,13 @@ impl PixelView {
             }
             let mut su = su0 + dsu * lo as f64;
             let mut sv = sv0 + dsv * lo as f64;
-            let gmax_u = (sgrid.gu - 1) as isize;
-            let gmax_v = (sgrid.gv - 1) as isize;
+            let gmax_u = (sgrid.gu - 1) as f64;
+            let gmax_v = (sgrid.gv - 1) as f64;
             for px in &mut img[(row + fs + lo as usize)..(row + fs + hi as usize)] {
-                let iu = su as isize;
-                let iv = sv as isize;
-                if iu >= 0 && iu <= gmax_u && iv >= 0 && iv <= gmax_v {
-                    let lvl = sgrid.grid[iu as usize * sgrid.gv + iv as usize];
+                if su >= 0.0 && su <= gmax_u && sv >= 0.0 && sv <= gmax_v {
+                    let iu = su as usize;
+                    let iv = sv as usize;
+                    let lvl = sgrid.grid[iu * sgrid.gv + iv];
                     if lvl > 0 {
                         *px = shades[lvl as usize];
                     }
@@ -1173,7 +1397,12 @@ impl PixelView {
     #[allow(clippy::too_many_arguments)]
     fn render_body(
         img: &mut [u32],
-        zbuf: &mut [f64],
+        zbuf: &mut [f32],
+        cbuf: &mut [u8],
+        sbuf: &mut [u8],
+        wbuf: &mut [u8],
+        rmin: &mut [usize],
+        rmax: &mut [isize],
         w: usize,
         h: usize,
         cam: &Camera,
@@ -1188,15 +1417,12 @@ impl PixelView {
         let (ex, ey, ez) = cam.eye;
         let (lx, ly, lz) = LIGHT;
         let (fx_, fy_, fz_) = norm3(FILL.0, FILL.1, FILL.2);
-        let n = w * h;
-        let mut cbuf = vec![0u8; n];
-        let mut sbuf = vec![0u8; n];
-        let mut wbuf = vec![0u8; n];
-        let mut rmin = vec![w; h];
-        let mut rmax = vec![-1_isize; h];
         let c_scale = (NC as f64 - 1.0) / 2.2;
         let s_scale = NS as f64 / S_MAX;
         let w_top = NW as f64 - 0.01;
+        let c_max = (NC - 1) as f64;
+        let s_max_idx = (NS - 1) as f64;
+        let w_max_idx = (NW - 1) as f64;
 
         for (ti, &(ia, ib, ic)) in mesh.tris.iter().enumerate() {
             let (Some(pa), Some(pb), Some(pc)) = (proj[ia], proj[ib], proj[ic]) else {
@@ -1205,6 +1431,18 @@ impl PixelView {
             let (x0, y0, z0) = pa;
             let (x1, y1, z1) = pb;
             let (x2, y2, z2) = pc;
+            if !(x0.is_finite()
+                && y0.is_finite()
+                && z0.is_finite()
+                && x1.is_finite()
+                && y1.is_finite()
+                && z1.is_finite()
+                && x2.is_finite()
+                && y2.is_finite()
+                && z2.is_finite())
+            {
+                continue;
+            }
             if x0.max(x1).max(x2) < 0.0
                 || x0.min(x1).min(x2) > w as f64
                 || y0.max(y1).max(y2) < 0.0
@@ -1303,9 +1541,11 @@ impl PixelView {
             let kac = (xc - xa) / (yc - ya);
             let kab = if yb > ya { (xb - xa) / (yb - ya) } else { 0.0 };
             let kbc = if yc > yb { (xc - xb) / (yc - yb) } else { 0.0 };
-            let ry0 = ((ya - 0.5).ceil() as isize).max(0) as usize;
-            let ry1 = ((yc - 0.5).ceil() as isize).min(h as isize) as usize;
-            for y in ry0..ry1 {
+            let ry_range = px_range(ya, yc, h);
+            if ry_range.is_empty() {
+                continue;
+            }
+            for y in ry_range {
                 let py = y as f64 + 0.5;
                 let mut xl = xa + (py - ya) * kac;
                 let mut xr = if py < yb {
@@ -1316,11 +1556,12 @@ impl PixelView {
                 if xl > xr {
                     std::mem::swap(&mut xl, &mut xr);
                 }
-                let xs = ((xl - 0.5).ceil() as isize).max(0) as usize;
-                let xe = ((xr - 0.5).ceil() as isize).min(w as isize) as usize;
-                if xs >= xe {
+                let x_range = px_range(xl, xr, w);
+                if x_range.is_empty() {
                     continue;
                 }
+                let xs = x_range.start;
+                let xe = x_range.end;
                 if xs < rmin[y] {
                     rmin[y] = xs;
                 }
@@ -1335,11 +1576,12 @@ impl PixelView {
                 let mut hh = hb0 + hx_ * dxp + hy_ * dyp;
                 let row = y * w;
                 for i in (row + xs)..(row + xe) {
-                    if z < zbuf[i] {
-                        zbuf[i] = z;
-                        cbuf[i] = c as u8;
-                        sbuf[i] = s as u8;
-                        wbuf[i] = hh as u8;
+                    let zf = z as f32;
+                    if zf < zbuf[i] {
+                        zbuf[i] = zf;
+                        cbuf[i] = c.clamp(0.0, c_max) as u8;
+                        sbuf[i] = s.clamp(0.0, s_max_idx) as u8;
+                        wbuf[i] = hh.clamp(0.0, w_max_idx) as u8;
                     }
                     z += zx;
                     c += cx_;
@@ -1378,18 +1620,36 @@ impl PixelView {
 
     fn render_silhouettes(
         img: &mut [u32],
-        zbuf: &[f64],
+        src: &[u32],
+        zbuf: &[f32],
         w: usize,
         h: usize,
         mesh: &Arc<Mesh>,
         proj: &[Option<Pt>],
     ) {
-        let src = img.to_vec();
         let mdata = mesh_data(mesh);
+        let fw = w as f64;
+        let fh = h as f64;
         for &(p, q, ref opp) in &mdata.edges {
             let (Some(pa), Some(pb)) = (proj[p], proj[q]) else {
                 continue;
             };
+            if !(pa.0.is_finite()
+                && pa.1.is_finite()
+                && pa.2.is_finite()
+                && pb.0.is_finite()
+                && pb.1.is_finite()
+                && pb.2.is_finite())
+            {
+                continue;
+            }
+            if (pa.0 < -1.0 && pb.0 < -1.0)
+                || (pa.0 > fw + 1.0 && pb.0 > fw + 1.0)
+                || (pa.1 < -1.0 && pb.1 < -1.0)
+                || (pa.1 > fh + 1.0 && pb.1 > fh + 1.0)
+            {
+                continue;
+            }
             let (mut ax, mut ay, mut az_) = pa;
             let (mut bx, mut by, mut bz) = pb;
             let dx = bx - ax;
@@ -1421,11 +1681,17 @@ impl PixelView {
             let g = (by - ay) / span;
             let gz = (bz - az_) / span;
             let (major, minor) = if steep { (h, w) } else { (w, h) };
-            let m0 = ((ax - 0.5).ceil() as isize).max(0) as usize;
-            let m1 = ((bx - 0.5).ceil() as isize).min(major as isize) as usize;
-            for m in m0..m1 {
+            let range = px_range(ax, bx, major);
+            if range.is_empty() {
+                continue;
+            }
+            let minor_f = minor as f64;
+            for m in range {
                 let cm = m as f64 + 0.5;
                 let yl = ay + (cm - ax) * g;
+                if !yl.is_finite() || yl < -2.0 || yl > minor_f + 1.0 {
+                    continue;
+                }
                 let cell = yl.floor() as isize;
                 let off = yl - (cell as f64 + 0.5);
                 let wt = 0.5 - off.abs();
@@ -1443,7 +1709,7 @@ impl PixelView {
                 };
                 let ze = az_ + (cm - ax) * gz;
                 let tol = 0.04 * ze + 0.02;
-                if (zbuf[pi] - ze).abs() > tol && (zbuf[ni] - ze).abs() > tol {
+                if (zbuf[pi] as f64 - ze).abs() > tol && (zbuf[ni] as f64 - ze).abs() > tol {
                     continue;
                 }
                 img[pi] = mix(src[pi], src[ni], wt);
@@ -1451,9 +1717,13 @@ impl PixelView {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_streams(
         img: &mut [u32],
-        zbuf: &[f64],
+        zbuf: &[f32],
+        rcov: &mut [f32],
+        rcol: &mut [u8],
+        touched: &mut Vec<usize>,
         w: usize,
         h: usize,
         cam: &Camera,
@@ -1462,12 +1732,11 @@ impl PixelView {
     ) -> Vec<TracerPath> {
         let focal = cam.focal;
         let maxi = stream_lut.len() - 1;
-        let n = w * h;
-        let mut rcov = vec![0.0_f32; n];
-        let mut rcol = vec![0usize; n];
-        let mut touched: Vec<usize> = Vec::new();
         let mut paths = Vec::new();
         let (lo_x, hi_x, lo_y, hi_y) = (1.0, w as f64 - 1.0, 1.0, h as f64 - 1.0);
+        if hi_x <= lo_x || hi_y <= lo_y {
+            return paths;
+        }
 
         for (li, tier) in pick_lines(&flow.streamlines) {
             let line = &flow.streamlines[li];
@@ -1493,6 +1762,15 @@ impl PixelView {
                 let (Some(pa), Some(pb)) = (proj[a], proj[a + 1]) else {
                     continue;
                 };
+                if !(pa.0.is_finite()
+                    && pa.1.is_finite()
+                    && pa.2.is_finite()
+                    && pb.0.is_finite()
+                    && pb.1.is_finite()
+                    && pb.2.is_finite())
+                {
+                    continue;
+                }
                 let (dx, dy) = (pb.0 - pa.0, pb.1 - pa.1);
                 let mut t0 = 0.0_f64;
                 let mut t1 = 1.0_f64;
@@ -1512,18 +1790,21 @@ impl PixelView {
                     t0 = t0.max(e0);
                     t1 = t1.min(e1);
                 }
-                if t0 >= t1 {
+                if t0 >= t1 || !t0.is_finite() || !t1.is_finite() {
                     continue;
                 }
-                let steps = (dx.abs().max(dy.abs()) as usize) + 1;
+                let clipped_span = ((t1 - t0) * dx.abs().max(dy.abs())).min((w + h) as f64 * 2.0);
+                if !clipped_span.is_finite() {
+                    continue;
+                }
+                let clipped_steps = (clipped_span as usize) + 1;
                 let horiz = dx.abs() >= dy.abs();
                 let (la, lb) = (line[a], line[a + 1]);
                 let (ta, tb) = (times[a], times[a + 1]);
                 let (za, dz) = (pa.2, pb.2 - pa.2);
-                let k_start = (t0 * steps as f64) as usize;
-                let k_end = ((t1 * steps as f64).ceil() as usize + 1).min(steps);
-                for k in k_start..k_end {
-                    let t = k as f64 / steps as f64;
+                let dt_seg = (t1 - t0) / clipped_steps as f64;
+                for k in 0..clipped_steps {
+                    let t = t0 + dt_seg * k as f64;
                     let fx = pa.0 + dx * t;
                     let fy = pa.1 + dy * t;
                     if !(lo_x <= fx && fx < hi_x && lo_y <= fy && fy < hi_y) {
@@ -1557,7 +1838,7 @@ impl PixelView {
                         if wgt <= 0.02 {
                             continue;
                         }
-                        let zb = zbuf[i];
+                        let zb = zbuf[i] as f64;
                         let att = if zb.is_infinite() {
                             fade
                         } else if z < zb - 0.01 {
@@ -1574,7 +1855,7 @@ impl PixelView {
                                 touched.push(i);
                             }
                             rcov[i] = e;
-                            rcol[i] = ci;
+                            rcol[i] = ci as u8;
                         }
                     }
                     if k % 3 != 0 {
@@ -1599,8 +1880,8 @@ impl PixelView {
         }
 
         let inv255 = 1.0 / 255.0;
-        for i in touched {
-            let (r, g, b) = stream_lut[rcol[i]];
+        for &i in touched.iter() {
+            let (r, g, b) = stream_lut[rcol[i] as usize];
             let a = rcov[i] as f64 * LINE_ALPHA;
             let d = img[i];
             let (dr, dg, db, da_u8) = unpack_rgba(d);
@@ -1724,6 +2005,19 @@ impl PixelView {
                 );
             }
         }
+        self.curr_ov.clear();
+        for &q in &self.touched {
+            let base = q * 4;
+            let px = u32::from_le_bytes([
+                self.ov[base],
+                self.ov[base + 1],
+                self.ov[base + 2],
+                self.ov[base + 3],
+            ]);
+            self.curr_ov.push((q, px));
+        }
+        self.ov_changed = self.curr_ov != self.prev_ov;
+        std::mem::swap(&mut self.prev_ov, &mut self.curr_ov);
         &self.ov
     }
 
@@ -1782,6 +2076,143 @@ impl PixelView {
                 }
             }
             pos += PUFF_PERIOD;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::animations::wind_tunnel::field::build_flow;
+    use crate::animations::wind_tunnel::mesh::{get_preset, prepare, PRESET_NAMES};
+    use anim_core::build_oklab_lut;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn pixel_view_c1_sweep_no_panic_no_hang() {
+        let surface_lut = Arc::new(build_oklab_lut(&[(65, 62, 202), (252, 58, 60)], 64));
+        let stream_lut = Arc::new(build_oklab_lut(&[(89, 110, 250), (255, 187, 84)], 64));
+        let frame = (113, 145, 170);
+
+        // Generous per-render budget in debug, tighter in release.
+        let budget = if cfg!(debug_assertions) {
+            Duration::from_secs(3)
+        } else {
+            Duration::from_millis(250)
+        };
+
+        // Precompute meshes & flows for all presets once.
+        let prepared: Vec<(&'static str, Arc<Mesh>, Arc<Flow>)> = PRESET_NAMES
+            .iter()
+            .map(|&name| {
+                let (factory, on_floor) = get_preset(name).unwrap();
+                let mesh = Arc::new(prepare(&factory(), on_floor, 0.0).unwrap());
+                let flow = Arc::new(build_flow(&mesh));
+                (name, mesh, flow)
+            })
+            .collect();
+
+        // Spawn one worker thread per (preset, zoom) pair for fast parallel sweep.
+        let zooms = [1.0_f64, 1.5, 2.5];
+        let els = [2.0_f64, 12.0, 30.0, 60.0];
+        let mut handles = Vec::new();
+        for &(name, ref mesh, ref flow) in &prepared {
+            for &zoom in &zooms {
+                let mesh = Arc::clone(mesh);
+                let flow = Arc::clone(flow);
+                let surface_lut = Arc::clone(&surface_lut);
+                let stream_lut = Arc::clone(&stream_lut);
+                let (tx, rx) = mpsc::channel::<Result<(f64, f64, Duration), String>>();
+                let handle = std::thread::spawn(move || {
+                    let mut pv: Option<PixelView> = None;
+                    for az_i in (0..360).step_by(5) {
+                        let az = az_i as f64;
+                        for &el in &els {
+                            let t0 = Instant::now();
+                            if let Some(ref mut v) = pv {
+                                v.rebuild(
+                                    &mesh,
+                                    &flow,
+                                    640,
+                                    360,
+                                    az,
+                                    el,
+                                    zoom,
+                                    &surface_lut,
+                                    &stream_lut,
+                                    frame,
+                                );
+                            } else {
+                                pv = Some(PixelView::new(
+                                    &mesh,
+                                    &flow,
+                                    640,
+                                    360,
+                                    az,
+                                    el,
+                                    zoom,
+                                    &surface_lut,
+                                    &stream_lut,
+                                    frame,
+                                ));
+                            }
+                            let dt = t0.elapsed();
+                            let _ = tx.send(Ok((az, el, dt)));
+                        }
+                    }
+                    // Also sweep the two historical C1 trigger angles (az=71 el=2, az=131 el=60)
+                    // plus odd dimensions.
+                    for &(w, h, az, el) in &[
+                        (640, 360, 71.0, 2.0),
+                        (640, 360, 131.0, 60.0),
+                        (641, 361, 71.0, 2.0),
+                        (319, 179, 131.0, 60.0),
+                        (101, 53, 215.0, 45.0),
+                    ] {
+                        let t0 = Instant::now();
+                        if let Some(ref mut v) = pv {
+                            v.rebuild(
+                                &mesh,
+                                &flow,
+                                w,
+                                h,
+                                az,
+                                el,
+                                zoom,
+                                &surface_lut,
+                                &stream_lut,
+                                frame,
+                            );
+                        }
+                        let dt = t0.elapsed();
+                        let _ = tx.send(Ok((az, el, dt)));
+                    }
+                });
+                handles.push((name, zoom, rx, handle));
+            }
+        }
+
+        let expected = 72 * els.len() + 5;
+        for (name, zoom, rx, handle) in handles {
+            for _ in 0..expected {
+                match rx.recv_timeout(budget) {
+                    Ok(Ok((az, el, dt))) => {
+                        assert!(
+                            dt <= budget,
+                            "preset={name} zoom={zoom} az={az} el={el} exceeded budget: {dt:?} > {budget:?}"
+                        );
+                    }
+                    Ok(Err(e)) => panic!("preset={name} zoom={zoom} error: {e}"),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        panic!("preset={name} zoom={zoom} HUNG (> {budget:?})");
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        panic!("preset={name} zoom={zoom} PANICKED");
+                    }
+                }
+            }
+            handle.join().expect("worker thread panicked");
         }
     }
 }
