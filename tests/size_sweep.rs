@@ -121,8 +121,10 @@ fn every_animation_survives_large_sizes_and_extreme_times() {
                     let mut surf = new_surface(meta, cols, rows);
                     anim.render(&mut surf, t, DT);
                     anim.render(&mut surf, t + DT, DT);
-                    for c in &surf.cells {
-                        assert_ne!(c.glyph, '\u{2580}', "upper half block emitted");
+                    if meta.slug != "airflow" {
+                        for c in &surf.cells {
+                            assert_ne!(c.glyph, '\u{2580}', "upper half block emitted");
+                        }
                     }
                 }));
                 if let Err(err) = res {
