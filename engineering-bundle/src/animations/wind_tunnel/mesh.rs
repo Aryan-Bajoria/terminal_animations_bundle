@@ -8,12 +8,19 @@ use std::collections::{HashMap, HashSet};
 use std::env;
 use std::f64::consts::PI;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 pub type Vec3 = (f64, f64, f64);
 pub type Tri = (usize, usize, usize);
 
 pub const MAX_TRIS: usize = 8000;
+/// Maximum raw model file size accepted by `load_model_file` (256 MiB).
+pub const MAX_MODEL_FILE_BYTES: u64 = 256 * 1024 * 1024;
+/// Maximum raw vertices accepted during OBJ/STL parsing.
+pub const MAX_RAW_VERTS: usize = 2_000_000;
+/// Maximum raw triangles accepted during OBJ/STL parsing.
+pub const MAX_RAW_TRIS: usize = 2_000_000;
 const START_GRID: usize = 128;
 
 const N_HALF: usize = 24;
@@ -73,41 +80,50 @@ fn finish(path: &str, verts: &[Vec3], tris: &[Tri]) -> Result<(Vec<Vec3>, Vec<Tr
     Ok((out_verts, out_tris))
 }
 
-fn parse_obj(data: &[u8]) -> (Vec<Vec3>, Vec<Tri>) {
-    let text = String::from_utf8_lossy(data);
+fn parse_obj(data: &[u8]) -> Result<(Vec<Vec3>, Vec<Tri>), String> {
     let mut verts: Vec<Vec3> = Vec::new();
     let mut tris: Vec<Tri> = Vec::new();
-    for raw_line in text.lines() {
-        let mut line = raw_line;
-        if line.starts_with(' ') || line.starts_with('\t') {
-            line = line.trim_start_matches([' ', '\t']);
+    let mut idx: Vec<usize> = Vec::new();
+    for raw_line in data.split(|&b| b == b'\n') {
+        let mut line = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
+        while let Some(&b) = line.first() {
+            if b == b' ' || b == b'\t' {
+                line = &line[1..];
+            } else {
+                break;
+            }
         }
-        let mut chars = line.chars();
-        let c0 = chars.next();
-        let c1 = chars.next();
-        if c0 == Some('v') {
-            if !matches!(c1, Some(' ' | '\t')) {
+        let Some(&c0) = line.first() else {
+            continue;
+        };
+        let c1 = line.get(1).copied();
+        if c0 == b'v' {
+            if !matches!(c1, Some(b' ' | b'\t')) {
                 continue;
             }
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() >= 4 {
-                if let (Ok(x), Ok(y), Ok(z)) = (
-                    parts[1].parse::<f64>(),
-                    parts[2].parse::<f64>(),
-                    parts[3].parse::<f64>(),
-                ) {
-                    verts.push((x, y, z));
-                    continue;
-                }
+            if verts.len() >= MAX_RAW_VERTS {
+                return Err(format!(
+                    "OBJ model exceeds maximum vertex count ({MAX_RAW_VERTS})"
+                ));
             }
-            verts.push((f64::NAN, f64::NAN, f64::NAN));
-        } else if c0 == Some('f') {
-            if !matches!(c1, Some(' ' | '\t')) {
+            let parsed = std::str::from_utf8(line).ok().and_then(|s| {
+                let mut it = s.split_whitespace().skip(1);
+                let x = it.next()?.parse::<f64>().ok()?;
+                let y = it.next()?.parse::<f64>().ok()?;
+                let z = it.next()?.parse::<f64>().ok()?;
+                Some((x, y, z))
+            });
+            verts.push(parsed.unwrap_or((f64::NAN, f64::NAN, f64::NAN)));
+        } else if c0 == b'f' {
+            if !matches!(c1, Some(b' ' | b'\t')) {
                 continue;
             }
+            let body_bytes = line.split(|&b| b == b'#').next().unwrap_or(b"");
+            let Ok(body) = std::str::from_utf8(body_bytes) else {
+                continue;
+            };
             let n = verts.len() as isize;
-            let body = line.split('#').next().unwrap_or("");
-            let mut idx: Vec<usize> = Vec::new();
+            idx.clear();
             let mut ok = true;
             for tok in body.split_whitespace().skip(1) {
                 let first_part = tok.split('/').next().unwrap_or("");
@@ -125,13 +141,19 @@ fn parse_obj(data: &[u8]) -> (Vec<Vec3>, Vec<Tri>) {
             if !ok || idx.len() < 3 {
                 continue;
             }
+            let new_tris = idx.len() - 2;
+            if tris.len().saturating_add(new_tris) > MAX_RAW_TRIS {
+                return Err(format!(
+                    "OBJ model exceeds maximum triangle count ({MAX_RAW_TRIS})"
+                ));
+            }
             let first = idx[0];
             for k in 1..(idx.len() - 1) {
                 tris.push((first, idx[k], idx[k + 1]));
             }
         }
     }
-    (verts, tris)
+    Ok((verts, tris))
 }
 
 #[inline]
@@ -148,28 +170,38 @@ fn vec3_key(v: Vec3) -> (u64, u64, u64) {
     (f64_key(v.0), f64_key(v.1), f64_key(v.2))
 }
 
-fn index_triangles(corners: impl Iterator<Item = (Vec3, Vec3, Vec3)>) -> (Vec<Vec3>, Vec<Tri>) {
+fn index_triangles(
+    corners: impl Iterator<Item = (Vec3, Vec3, Vec3)>,
+) -> Result<(Vec<Vec3>, Vec<Tri>), String> {
     let mut index: HashMap<(u64, u64, u64), usize> = HashMap::new();
     let mut verts: Vec<Vec3> = Vec::new();
     let mut tris: Vec<Tri> = Vec::new();
     for (a, b, c) in corners {
-        let mut get_or_insert = |v: Vec3| -> usize {
+        if tris.len() >= MAX_RAW_TRIS {
+            return Err(format!(
+                "STL model exceeds maximum triangle count ({MAX_RAW_TRIS})"
+            ));
+        }
+        let mut ids = [0usize; 3];
+        for (slot, v) in [a, b, c].into_iter().enumerate() {
             let k = vec3_key(v);
-            if let Some(&id) = index.get(&k) {
+            ids[slot] = if let Some(&id) = index.get(&k) {
                 id
             } else {
+                if verts.len() >= MAX_RAW_VERTS {
+                    return Err(format!(
+                        "STL model exceeds maximum vertex count ({MAX_RAW_VERTS})"
+                    ));
+                }
                 let id = verts.len();
                 index.insert(k, id);
                 verts.push(v);
                 id
-            }
-        };
-        let ia = get_or_insert(a);
-        let ib = get_or_insert(b);
-        let ic = get_or_insert(c);
-        tris.push((ia, ib, ic));
+            };
+        }
+        tris.push((ids[0], ids[1], ids[2]));
     }
-    (verts, tris)
+    Ok((verts, tris))
 }
 
 #[inline]
@@ -177,7 +209,12 @@ fn read_f32_le(b: &[u8]) -> f64 {
     f32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f64
 }
 
-fn stl_binary(data: &[u8], n: usize) -> (Vec<Vec3>, Vec<Tri>) {
+fn stl_binary(data: &[u8], n: usize) -> Result<(Vec<Vec3>, Vec<Tri>), String> {
+    if n > MAX_RAW_TRIS {
+        return Err(format!(
+            "binary STL triangle count ({n}) exceeds limit ({MAX_RAW_TRIS})"
+        ));
+    }
     let slice = &data[84..84 + 50 * n];
     let iter = slice.as_chunks::<50>().0.iter().map(|r| {
         let a = (
@@ -200,8 +237,9 @@ fn stl_binary(data: &[u8], n: usize) -> (Vec<Vec3>, Vec<Tri>) {
     index_triangles(iter)
 }
 
-fn stl_ascii(data: &[u8]) -> (Vec<Vec3>, Vec<Tri>) {
+fn stl_ascii(data: &[u8]) -> Result<(Vec<Vec3>, Vec<Tri>), String> {
     let mut floats: Vec<f64> = Vec::new();
+    let max_floats = MAX_RAW_TRIS * 9;
     let len = data.len();
     let mut i = 0usize;
     while i + 6 <= len {
@@ -226,6 +264,11 @@ fn stl_ascii(data: &[u8]) -> (Vec<Vec3>, Vec<Tri>) {
                     count += 1;
                 }
                 if count == 3 {
+                    if floats.len() + 3 > max_floats {
+                        return Err(format!(
+                            "ASCII STL exceeds maximum triangle count ({MAX_RAW_TRIS})"
+                        ));
+                    }
                     for k in 0..3 {
                         let s =
                             std::str::from_utf8(&data[toks[k * 2]..toks[k * 2 + 1]]).unwrap_or("");
@@ -252,7 +295,7 @@ fn stl_ascii(data: &[u8]) -> (Vec<Vec3>, Vec<Tri>) {
     index_triangles(iter)
 }
 
-fn parse_stl(data: &[u8]) -> (Vec<Vec3>, Vec<Tri>) {
+fn parse_stl(data: &[u8]) -> Result<(Vec<Vec3>, Vec<Tri>), String> {
     if data.len() >= 84 {
         let n = u32::from_le_bytes([data[80], data[81], data[82], data[83]]) as usize;
         if let Some(total) = n.checked_mul(50).and_then(|v| v.checked_add(84)) {
@@ -261,7 +304,7 @@ fn parse_stl(data: &[u8]) -> (Vec<Vec3>, Vec<Tri>) {
             }
         }
     }
-    let (verts, tris) = stl_ascii(data);
+    let (verts, tris) = stl_ascii(data)?;
     if tris.is_empty() && data.len() >= 84 {
         let n = u32::from_le_bytes([data[80], data[81], data[82], data[83]]) as usize;
         if n > 0 {
@@ -272,7 +315,30 @@ fn parse_stl(data: &[u8]) -> (Vec<Vec3>, Vec<Tri>) {
             }
         }
     }
-    (verts, tris)
+    Ok((verts, tris))
+}
+
+fn read_bounded(path: &Path, path_str: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
+    let meta = fs::metadata(path).map_err(|e| format!("cannot stat model {path_str}: {e}"))?;
+    if meta.len() > max_bytes {
+        return Err(format!(
+            "model {path_str} exceeds {} MB limit ({} bytes)",
+            max_bytes / (1024 * 1024),
+            meta.len()
+        ));
+    }
+    let file = fs::File::open(path).map_err(|e| format!("cannot open model {path_str}: {e}"))?;
+    let mut data = Vec::with_capacity((meta.len() as usize).min(16 * 1024 * 1024));
+    file.take(max_bytes + 1)
+        .read_to_end(&mut data)
+        .map_err(|e| format!("cannot read model {path_str}: {e}"))?;
+    if data.len() as u64 > max_bytes {
+        return Err(format!(
+            "model {path_str} exceeds {} MB limit",
+            max_bytes / (1024 * 1024)
+        ));
+    }
+    Ok(data)
 }
 
 pub fn load_model_file(path: &Path, up: Option<&str>) -> Result<Mesh, String> {
@@ -298,11 +364,11 @@ pub fn load_model_file(path: &Path, up: Option<&str>) -> Result<Mesh, String> {
             return Err(format!("unknown up axis {:?} (use y or z)", u));
         }
     }
-    let data = fs::read(path).map_err(|e| format!("cannot read model {path_str}: {e}"))?;
+    let data = read_bounded(path, &path_str, MAX_MODEL_FILE_BYTES)?;
     let (verts, tris) = if kind == ".obj" {
-        parse_obj(&data)
+        parse_obj(&data)?
     } else {
-        parse_stl(&data)
+        parse_stl(&data)?
     };
     let (mut verts, tris) = finish(&path_str, &verts, &tris)?;
 
@@ -718,7 +784,15 @@ fn decimate(verts: &[Vec3], tris: &[Tri], target: usize) -> (Vec<Vec3>, Vec<Tri>
         let g2 = (g as f64 * (target as f64 / count as f64).sqrt() * 0.95) as usize;
         g = g1.min(g2).max(2);
     }
-    best.unwrap_or_else(|| (verts.to_vec(), tris.to_vec()))
+    let (mut out_verts, mut out_tris) = best.unwrap_or_else(|| (verts.to_vec(), tris.to_vec()));
+    if out_tris.len() > target {
+        out_tris.truncate(target);
+        if let Ok((fv, ft)) = finish("decimated", &out_verts, &out_tris) {
+            out_verts = fv;
+            out_tris = ft;
+        }
+    }
+    (out_verts, out_tris)
 }
 
 pub fn prepare(mesh: &Mesh, on_floor: bool, yaw_deg: f64) -> Result<Mesh, String> {
@@ -852,4 +926,104 @@ pub fn discover_user_models() -> Vec<PathBuf> {
         .collect();
     found.sort();
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_obj_handles_malformed_nan_and_invalid_utf8() {
+        let mut data: Vec<u8> = Vec::new();
+        data.extend_from_slice(b"v 0 0 0\n");
+        data.extend_from_slice(b"v \xff\xfe bad_utf8\n"); // index 2 -> NaN placeholder
+        data.extend_from_slice(b"v 1 0 0\n");
+        data.extend_from_slice(b"v 0 1 0\n");
+        data.extend_from_slice(b"v NaN inf -inf\n");
+        // Face referencing the invalid-UTF-8 vertex (2) should be dropped by finish,
+        // while face (1, 3, 4) keeps aligned indices!
+        data.extend_from_slice(b"f 1 2 3\n");
+        data.extend_from_slice(b"f 1 3 4 # trailing comment\n");
+        data.extend_from_slice(b"f 1 5 3\n");
+        data.extend_from_slice(b"f 999 1000 1001\n");
+        data.extend_from_slice(b"f not_an_int 1 3\n");
+
+        let (verts, tris) = parse_obj(&data).expect("parse_obj should succeed");
+        assert_eq!(verts.len(), 5);
+        assert!(verts[1].0.is_nan());
+        let (fverts, ftris) = finish("test.obj", &verts, &tris).expect("finish should succeed");
+        assert_eq!(fverts.len(), 3);
+        assert_eq!(ftris.len(), 1);
+    }
+
+    #[test]
+    fn parse_stl_rejects_huge_triangle_count_and_malformed_inputs() {
+        // Binary STL header claiming MAX_RAW_TRIS + 1 triangles, with truncated body:
+        // must not panic or OOM; falls through to ASCII which finds 0 tris -> finish errs.
+        let mut trunc_bin = vec![0u8; 84];
+        let huge = (MAX_RAW_TRIS as u32) + 1;
+        trunc_bin[80..84].copy_from_slice(&huge.to_le_bytes());
+        let (v, t) = parse_stl(&trunc_bin).expect("truncated binary falls back cleanly");
+        assert!(finish("trunc.stl", &v, &t).is_err());
+
+        // Direct stl_binary call with huge n returns an Err immediately.
+        assert!(stl_binary(&trunc_bin, MAX_RAW_TRIS + 1).is_err());
+
+        // ASCII STL with NaN/malformed vertices
+        let bad_ascii = b"solid bad\nfacet normal 0 0 1\nouter loop\nvertex NaN 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid\n";
+        let (v, t) = parse_stl(bad_ascii).expect("ascii stl parses NaN");
+        assert!(finish("bad_ascii.stl", &v, &t).is_err());
+    }
+
+    #[test]
+    fn decimate_never_exceeds_max_tris() {
+        // Construct a synthetic mesh with > MAX_TRIS triangles all clustered tightly
+        // so that even at coarse grid sizes, clustering could otherwise exceed MAX_TRIS
+        // or return original if all degenerate.
+        let n = 100usize;
+        let mut verts = Vec::with_capacity((n + 1) * (n + 1));
+        for j in 0..=n {
+            for i in 0..=n {
+                verts.push((
+                    i as f64 / n as f64,
+                    j as f64 / n as f64,
+                    ((i ^ j) & 1) as f64 * 0.01,
+                ));
+            }
+        }
+        let mut tris = Vec::with_capacity(n * n * 2);
+        for j in 0..n {
+            for i in 0..n {
+                let a = j * (n + 1) + i;
+                let b = a + 1;
+                let c = a + (n + 1);
+                let d = c + 1;
+                tris.push((a, b, c));
+                tris.push((b, d, c));
+            }
+        }
+        assert!(tris.len() > MAX_TRIS);
+        let mesh = Mesh {
+            name: "dense".to_string(),
+            verts,
+            tris,
+        };
+        let prepped = prepare(&mesh, true, 0.0).expect("prepare dense mesh");
+        assert!(
+            prepped.tris.len() <= MAX_TRIS,
+            "tris {} exceeded MAX_TRIS {}",
+            prepped.tris.len(),
+            MAX_TRIS
+        );
+    }
+
+    #[test]
+    fn read_bounded_rejects_oversized_file() {
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("wind_tunnel_oversize_{}.obj", std::process::id()));
+        fs::write(&path, vec![b'a'; 128]).unwrap();
+        let res = read_bounded(&path, "oversize.obj", 64);
+        let _ = fs::remove_file(&path);
+        assert!(res.is_err());
+    }
 }
