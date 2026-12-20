@@ -247,3 +247,55 @@ fn ratatui_studio_renders_cleanly_at_80x24_and_120x40() {
         terminal.draw(|f| state.render_studio(f)).unwrap();
     }
 }
+
+#[test]
+fn studio_small_terminal_notice_and_true_fullscreen_size() {
+    let all = collect_all_animations();
+    let mut state = StudioState::new("Studio Test", &all, AirflowOpts::default(), None);
+
+    // L16: picker below minimum layout (40x15) shows centered notice instead of a cropped phantom layout.
+    let mut terminal = Terminal::new(TestBackend::new(30, 10)).unwrap();
+    terminal.draw(|f| state.render_studio(f)).unwrap();
+    let text: String = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(
+        text.contains("Terminal too small"),
+        "expected small-terminal notice at 30x10, got: {text:?}"
+    );
+
+    // L16: fullscreen uses the true terminal size rather than clamping to >=20x8.
+    let mut tiny = Terminal::new(TestBackend::new(12, 6)).unwrap();
+    state.mode = StudioMode::Fullscreen;
+    state.sim_time = 0.25;
+    tiny.draw(|f| state.render_studio(f)).unwrap();
+    assert_eq!(state.preview_surface.cols, 12);
+    assert!(state.preview_surface.rows <= 6);
+}
+
+#[test]
+fn studio_persistent_list_state_scrolls_up_smoothly() {
+    // M6: persistent ListState keeps the viewport offset when stepping up from the bottom.
+    let all = collect_all_animations();
+    let mut state = StudioState::new("Studio Test", &all, AirflowOpts::default(), None);
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+
+    // Jump to last entry so the list scrolls down.
+    state.move_selection(-1);
+    terminal.draw(|f| state.render_studio(f)).unwrap();
+    let offset_at_end = state.list_state.offset();
+    assert!(
+        offset_at_end > 0,
+        "expected scrolled viewport at end of list"
+    );
+
+    // Step up by one: viewport offset should remain anchored instead of resetting.
+    state.move_selection(-1);
+    terminal.draw(|f| state.render_studio(f)).unwrap();
+    assert_eq!(state.list_state.offset(), offset_at_end);
+    assert_eq!(state.list_state.selected(), Some(all.len() - 2));
+}
