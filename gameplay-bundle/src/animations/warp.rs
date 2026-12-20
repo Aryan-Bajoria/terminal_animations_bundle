@@ -1,7 +1,19 @@
 use anim_core::{
-    build_oklab_lut, hash2d, lerp_rgb, AirflowOpts, AnimError, Animation, AnimationMeta, Rgb,
+    build_oklab_lut, hash2d, lerp_rgb, tick, AirflowOpts, AnimError, Animation, AnimationMeta, Rgb,
     Surface, ATTR_BOLD, ATTR_DIM, ATTR_NORMAL,
 };
+
+/// Star count at (and below) the reference area; the original fixed density.
+const BASE_STARS: usize = 140;
+/// Reference area (100x32) at which `BASE_STARS` was tuned.
+const BASE_STAR_AREA: usize = 100 * 32;
+/// L19: upper bound so very large terminals are filled but cost stays bounded.
+const MAX_STARS: usize = 600;
+
+/// L19: star count scales with surface area above the reference size, capped.
+fn star_count(cols: usize, rows: usize) -> usize {
+    (BASE_STARS * cols * rows / BASE_STAR_AREA).clamp(BASE_STARS, MAX_STARS)
+}
 
 pub const META: AnimationMeta = AnimationMeta {
     slug: "warp",
@@ -87,8 +99,8 @@ struct WarpAnim {
 impl WarpAnim {
     fn new(palette: &str) -> Self {
         let spec = palette_spec(palette);
-        let mut stars = Vec::with_capacity(140);
-        for i in 0..140 {
+        let mut stars = Vec::with_capacity(MAX_STARS);
+        for i in 0..MAX_STARS as i32 {
             let angle = hash2d(i, 7, 401) * std::f64::consts::TAU;
             let speed = 0.48 + hash2d(i, 19, 401) * 0.72;
             let phase = hash2d(i, 31, 401);
@@ -136,7 +148,7 @@ impl WarpAnim {
             surf.draw_text(cx - 4, cy + 1, bot, Some(hull_dim), None, ATTR_NORMAL);
 
             // Animated twin thruster plumes
-            let flicker = ((t * 24.0) as i32) & 1;
+            let flicker = tick(t, 24.0) & 1;
             let t_hi = self.thruster_lut[self.thruster_lut.len() - 1];
             let t_mid = self.thruster_lut[self.thruster_lut.len() / 2];
             let t_lo = self.thruster_lut[2];
@@ -201,7 +213,8 @@ impl Animation for WarpAnim {
         let scale_y = rows * 0.46;
 
         // Layer 1: First-person radial starfield
-        for star in &self.stars {
+        let n_stars = star_count(surf.cols, surf.rows);
+        for star in &self.stars[..n_stars] {
             let progress = (t * star.speed + star.phase).rem_euclid(1.0);
             let z = (1.0 - progress).max(0.03);
             let inv_z = 0.28 / z;

@@ -3,7 +3,13 @@ use anim_core::{
     ATTR_DIM, ATTR_NORMAL,
 };
 
-use super::SeededRng;
+use super::{resync_seed, run_budgeted, sim_target, SeededRng};
+
+const LIFE_SEED: u64 = 0xC04E_A11F_7E88_42A9;
+/// Max catch-up generations per frame before resyncing (H4).
+const LIFE_CATCHUP_CAP: u64 = 360;
+/// Generations simulated after a resync so the field looks evolved, not freshly seeded.
+const LIFE_WARMUP: u64 = 24;
 
 pub const META: AnimationMeta = AnimationMeta {
     slug: "life",
@@ -96,7 +102,7 @@ impl LifeAnim {
             sim_step: 0,
             gens_since_seed: 0,
             recent_hashes: [0; 4],
-            rng: SeededRng::from_seed(0xC04E_A11F_7E88_42A9),
+            rng: SeededRng::from_seed(LIFE_SEED),
         }
     }
 
@@ -113,9 +119,17 @@ impl LifeAnim {
         self.sim_step = 0;
         self.gens_since_seed = 0;
         self.recent_hashes = [0; 4];
-        self.rng =
-            SeededRng::from_seed(0xC04E_A11F_7E88_42A9 ^ ((cols as u64) << 16) ^ (rows as u64));
+        self.rng = SeededRng::from_seed(LIFE_SEED ^ ((cols as u64) << 16) ^ (rows as u64));
         self.seed_colony();
+    }
+
+    /// H4: Life is visually memoryless, so instead of replaying a large step debt
+    /// jump to `step` with a deterministic colony derived from (size, step).
+    fn resync(&mut self, cols: usize, rows: usize, step: u64) {
+        self.reset_sim(cols, rows);
+        self.rng = SeededRng::from_seed(resync_seed(LIFE_SEED, cols, rows, step));
+        self.seed_colony();
+        self.sim_step = step;
     }
 
     fn stamp(&mut self, ox: i32, oy: i32, pts: &[(i32, i32)], flip_x: bool) {
@@ -250,14 +264,15 @@ impl Animation for LifeAnim {
             self.reset_sim(surf.cols, surf.rows);
         }
 
-        let target_step = (t.max(0.0) * 10.0).floor() as u64;
+        let target_step = sim_target(t, 10.0, 0);
         if target_step < self.sim_step {
             self.reset_sim(surf.cols, surf.rows);
         }
-        let catchup = (target_step - self.sim_step).min(360);
-        for _ in 0..catchup {
-            self.step_sim();
+        if target_step - self.sim_step > LIFE_CATCHUP_CAP {
+            self.resync(surf.cols, surf.rows, target_step - LIFE_WARMUP);
         }
+        let catchup = (target_step - self.sim_step).min(LIFE_CATCHUP_CAP);
+        run_budgeted(catchup, || self.step_sim());
 
         let lut_max = self.age_lut.len() - 1;
         for y in 0..self.rows {
