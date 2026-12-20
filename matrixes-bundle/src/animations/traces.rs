@@ -76,7 +76,19 @@ struct Layout {
     cpu_half_w: i32,
     cpu_half_h: i32,
     max_dist: f64,
+    /// Number of distinct bus ids (max bus_id + 1) used by `trace_cells`.
+    n_buses: usize,
     trace_cells: Vec<TraceCell>,
+}
+
+/// Per-(bus, wave) state hoisted out of the per-cell loop (L1): everything
+/// here depends only on t, the bus id and the layout.
+#[derive(Clone, Copy, Default)]
+struct WaveState {
+    active: bool,
+    phase: f64,
+    front_dist: f64,
+    fade: f64,
 }
 
 #[inline]
@@ -347,6 +359,7 @@ fn build_layout(cols_u: usize, rows_u: usize) -> Layout {
     }
 
     let mut max_dist = 1.0_f64;
+    let mut n_buses = 0usize;
     let mut trace_cells = Vec::new();
     for y in 0..rows {
         for x in 0..cols {
@@ -360,6 +373,7 @@ fn build_layout(cols_u: usize, rows_u: usize) -> Layout {
                 max_dist = d;
             }
             let is_term = term_grid[idx];
+            n_buses = n_buses.max(bus_grid[idx] as usize + 1);
             let glyph = if is_term {
                 '◉'
             } else {
@@ -384,6 +398,7 @@ fn build_layout(cols_u: usize, rows_u: usize) -> Layout {
         cpu_half_w,
         cpu_half_h,
         max_dist,
+        n_buses,
         trace_cells,
     }
 }
@@ -395,6 +410,7 @@ struct CircuitTraces {
     cpu_frame: Rgb,
     etched: Rgb,
     cached_layout: Option<Layout>,
+    wave_buf: Vec<[WaveState; 2]>,
 }
 
 impl CircuitTraces {
@@ -407,6 +423,7 @@ impl CircuitTraces {
             cpu_frame: spec.cpu_frame,
             etched: spec.etched,
             cached_layout: None,
+            wave_buf: Vec::new(),
         }
     }
 }
@@ -428,16 +445,17 @@ impl Animation for CircuitTraces {
         let lut_max = self.trace_lut.len() - 1;
         let period = 2.6;
 
-        // Draw all orthogonal trace cells with two overlapping staggered wave trains
-        for cell in &layout.trace_cells {
-            let mut best_energy = 0.0_f64;
-            let mut is_head = false;
-            let mut term_flare = 0.0_f64;
-
-            for wave_idx in 0..2 {
-                let bus_jitter = (cell.bus_id as f64 * 0.13).rem_euclid(0.35);
+        // L1: per-bus wave timing computed once per frame instead of per cell.
+        if self.wave_buf.len() != layout.n_buses {
+            self.wave_buf
+                .resize(layout.n_buses, [WaveState::default(); 2]);
+        }
+        for (bus_id, waves) in self.wave_buf.iter_mut().enumerate() {
+            let bus_jitter = (bus_id as f64 * 0.13).rem_euclid(0.35);
+            for (wave_idx, ws) in waves.iter_mut().enumerate() {
                 let wave_t = t + wave_idx as f64 * (period * 0.5) - bus_jitter;
                 if wave_t < 0.0 {
+                    *ws = WaveState::default();
                     continue;
                 }
                 let phase = (wave_t / period).rem_euclid(1.0);
@@ -450,6 +468,26 @@ impl Animation for CircuitTraces {
                 } else {
                     1.0
                 };
+                *ws = WaveState {
+                    active: true,
+                    phase,
+                    front_dist,
+                    fade,
+                };
+            }
+        }
+
+        // Draw all orthogonal trace cells with two overlapping staggered wave trains
+        for cell in &layout.trace_cells {
+            let mut best_energy = 0.0_f64;
+            let mut is_head = false;
+            let mut term_flare = 0.0_f64;
+
+            for ws in &self.wave_buf[cell.bus_id as usize] {
+                if !ws.active {
+                    continue;
+                }
+                let (phase, front_dist, fade) = (ws.phase, ws.front_dist, ws.fade);
 
                 if cell.dist <= front_dist && fade > 0.02 {
                     let behind = front_dist - cell.dist;

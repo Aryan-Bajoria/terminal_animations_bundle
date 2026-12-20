@@ -1,6 +1,6 @@
 use anim_core::{
-    build_oklab_lut, hash2d, lerp_rgb, AirflowOpts, AnimError, Animation, AnimationMeta, Rgb,
-    Surface, ATTR_BOLD, ATTR_DIM, ATTR_NORMAL,
+    build_oklab_lut, hash2d, lerp_rgb, tick, AirflowOpts, AnimError, Animation, AnimationMeta, Rgb,
+    Surface, ATTR_BOLD, ATTR_DIM, ATTR_NORMAL, TICK_PERIOD,
 };
 
 pub const META: AnimationMeta = AnimationMeta {
@@ -67,7 +67,10 @@ struct StreamSlot {
 struct Layout {
     cols: usize,
     rows: usize,
+    /// Streams sorted (stably) by layer: far, mid, near.
     streams: Vec<StreamSlot>,
+    /// `streams[layer_ranges[l].0..layer_ranges[l].1]` holds layer `l`.
+    layer_ranges: [(usize, usize); 3],
     motes: Vec<(i32, i32, f64)>,
 }
 
@@ -126,6 +129,16 @@ fn build_layout(cols_u: usize, rows_u: usize) -> Layout {
         }
     }
 
+    // L3: group streams by layer once per layout (stable sort keeps column order
+    // within each layer, so draw order is unchanged).
+    streams.sort_by_key(|s| s.layer);
+    let mut layer_ranges = [(0usize, 0usize); 3];
+    for (l, range) in layer_ranges.iter_mut().enumerate() {
+        let lo = streams.partition_point(|s| (s.layer as usize) < l);
+        let hi = streams.partition_point(|s| (s.layer as usize) <= l);
+        *range = (lo, hi);
+    }
+
     let mote_target = ((cols * rows) / 140).clamp(6, 28) as usize;
     let mut motes = Vec::with_capacity(mote_target);
     for i in 0..mote_target as i32 {
@@ -139,6 +152,7 @@ fn build_layout(cols_u: usize, rows_u: usize) -> Layout {
         cols: cols_u,
         rows: rows_u,
         streams,
+        layer_ranges,
         motes,
     }
 }
@@ -146,6 +160,7 @@ fn build_layout(cols_u: usize, rows_u: usize) -> Layout {
 struct BinaryCascade {
     trail_lut: Vec<Rgb>,
     head_fg: Rgb,
+    mid_head_fg: Rgb,
     spark_fg: Rgb,
     mote_fg: Rgb,
     cached_layout: Option<Layout>,
@@ -154,10 +169,14 @@ struct BinaryCascade {
 impl BinaryCascade {
     fn new(palette: &str) -> Self {
         let spec = palette_spec(palette);
-        let trail_lut = build_oklab_lut(spec.trail, 64);
+        // L6: 16 OKLab stops are finer than the visible fade across a column
+        // trail while cutting per-frame SGR colour churn.
+        let trail_lut = build_oklab_lut(spec.trail, 16);
+        let mid_head_fg = lerp_rgb(trail_lut[trail_lut.len() - 1], spec.head, 0.70);
         Self {
             trail_lut,
             head_fg: spec.head,
+            mid_head_fg,
             spark_fg: spec.spark,
             mote_fg: spec.mote,
             cached_layout: None,
@@ -183,10 +202,19 @@ impl Animation for BinaryCascade {
         let lut_max = self.trail_lut.len() - 1;
 
         // Subtle drifting bit motes in open space
+        let mote_tick = tick(t, 1.5);
+        let spark_tick = tick(t, 8.0);
+        // Bounded time base for the per-cell mutation tick (M3); identical to t
+        // for t < TICK_PERIOD.
+        let t_wrapped = if t.is_finite() {
+            t.rem_euclid(TICK_PERIOD)
+        } else {
+            0.0
+        };
         for &(mx, my, mp) in &layout.motes {
             let pulse = 0.5 + 0.5 * (t * 1.8 + mp).sin();
             if pulse > 0.72 {
-                let ch = if hash2d(mx, my, (t * 1.5) as i32) > 0.5 {
+                let ch = if hash2d(mx, my, mote_tick) > 0.5 {
                     '·'
                 } else {
                     ':'
@@ -203,13 +231,10 @@ impl Animation for BinaryCascade {
                 _ => 1.0,
             };
 
-            for s in &layout.streams {
-                if s.layer != layer {
-                    continue;
-                }
-
+            let (lo, hi) = layout.layer_ranges[layer as usize];
+            for s in &layout.streams[lo..hi] {
                 let wrap = rows as f64 + s.trail_len + if layer == 2 { 4.0 } else { 6.0 };
-                let dist_total = (t + s.phase) * s.speed;
+                let dist_total = (t_wrapped + s.phase) * s.speed;
                 let cycle = (dist_total / wrap).floor() as i32;
                 let head_y = dist_total.rem_euclid(wrap);
                 let head_iy = head_y.floor() as i32;
@@ -237,8 +262,13 @@ impl Animation for BinaryCascade {
                     } else {
                         2.5
                     };
-                    let bit_tick = (t * mut_rate + hash2d(s.col, y, s.seed) * 4.0) as i32;
-                    let bit = if hash2d(s.col, y + cycle * 7, s.seed + bit_tick) > 0.5 {
+                    let bit_tick = (t_wrapped * mut_rate + hash2d(s.col, y, s.seed) * 4.0) as i32;
+                    let bit = if hash2d(
+                        s.col,
+                        y.wrapping_add(cycle.wrapping_mul(7)),
+                        s.seed.wrapping_add(bit_tick),
+                    ) > 0.5
+                    {
                         '1'
                     } else {
                         '0'
@@ -248,7 +278,7 @@ impl Animation for BinaryCascade {
                         // Crisp bright white leading bit on foreground streams
                         surf.set_glyph(s.col, y, bit, Some(self.head_fg), ATTR_BOLD);
                     } else if layer == 1 && dist < 0.95 {
-                        let mid_head = lerp_rgb(self.trail_lut[lut_max], self.head_fg, 0.70);
+                        let mid_head = self.mid_head_fg;
                         surf.set_glyph(s.col, y, bit, Some(mid_head), ATTR_BOLD);
                     } else {
                         let lut_idx = ((intensity * lut_max as f64) as usize).min(lut_max);
@@ -258,7 +288,7 @@ impl Animation for BinaryCascade {
                         let is_spark = layer == 2
                             && dist > 1.5
                             && dist < s.trail_len * 0.65
-                            && hash2d(s.col, y, (t * 8.0) as i32 + s.seed) > 0.965;
+                            && hash2d(s.col, y, spark_tick.wrapping_add(s.seed)) > 0.965;
 
                         let attrs = if is_spark {
                             fg = self.spark_fg;

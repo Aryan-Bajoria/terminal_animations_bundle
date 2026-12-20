@@ -68,10 +68,48 @@ struct BlipSpec {
     tag: [char; 2],
 }
 
+const BASE_BLIPS: usize = 9;
+const MAX_BLIPS: usize = 32;
+const ASPECT_X: f64 = 0.52;
+
+#[derive(Clone, Copy)]
+enum Tone {
+    BeamHead,
+    Bezel,
+    Grid,
+}
+
+/// A cell inside the radar disc. Everything here depends only on the layout
+/// (cols, rows), so it is computed once per resize instead of per frame (L1).
+#[derive(Clone, Copy)]
+struct DiscCell {
+    x: i32,
+    y: i32,
+    cell_angle: f64,
+    beam_ok: bool,
+    wedge_ok: bool,
+    on_ring: bool,
+    beam_ch: char,
+    /// Static coordinate substrate glyph drawn when neither beam nor wedge hits.
+    base: Option<(char, Tone, u8)>,
+}
+
 struct Layout {
     cols: usize,
     rows: usize,
-    blips: [BlipSpec; 9],
+    radius: f64,
+    blip_count: usize,
+    blips: [BlipSpec; MAX_BLIPS],
+    disc: Vec<DiscCell>,
+}
+
+/// L19: blip count scales with the disc area (9 at ~80x24 and below), capped.
+fn blip_count_for(radius: f64) -> usize {
+    ((radius * radius / 12.0).round() as usize).clamp(BASE_BLIPS, MAX_BLIPS)
+}
+
+fn disc_radius(cols: i32, rows: i32) -> f64 {
+    ((cols as f64 * ASPECT_X * 0.45).min(rows as f64 * 0.44)).max(4.5)
 }
 
 fn build_layout(cols_u: usize, rows_u: usize) -> Layout {
@@ -82,12 +120,17 @@ fn build_layout(cols_u: usize, rows_u: usize) -> Layout {
         ang_speed: 0.05,
         radial_phase: 0.0,
         tag: ['T', '0'],
-    }; 9];
+    }; MAX_BLIPS];
 
-    for (i, blip) in blips.iter_mut().enumerate() {
+    let cols = cols_u as i32;
+    let rows = rows_u as i32;
+    let radius = disc_radius(cols, rows);
+    let blip_count = blip_count_for(radius);
+
+    for (i, blip) in blips.iter_mut().take(blip_count).enumerate() {
         let ii = i as i32;
         let r_frac = 0.24 + hash2d(ii, 11, 313) * 0.64;
-        let base_theta = (i as f64 / 9.0) * TAU + hash2d(ii, 23, 313) * 0.45;
+        let base_theta = (i as f64 / blip_count as f64) * TAU + hash2d(ii, 23, 313) * 0.45;
         let ang_speed = (hash2d(ii, 37, 313) - 0.5) * 0.14;
         let radial_phase = hash2d(ii, 47, 313) * TAU;
         let digit = char::from_digit((i as u32 + 1) % 10, 10).unwrap_or('1');
@@ -96,14 +139,97 @@ fn build_layout(cols_u: usize, rows_u: usize) -> Layout {
             base_theta,
             ang_speed,
             radial_phase,
-            tag: [tag_prefixes[i], digit],
+            // (i % 9, (i + 1) % 10) is unique for i < 90, so tags stay distinct.
+            tag: [tag_prefixes[i % tag_prefixes.len()], digit],
         };
+    }
+
+    let cx = cols as f64 * 0.5;
+    let cy = rows as f64 * 0.5;
+    let cx_i = cx.round() as i32;
+    let cy_i = cy.round() as i32;
+    let mut disc = Vec::new();
+    for y in 0..rows {
+        let dy = y as f64 - cy;
+        for x in 0..cols {
+            let dx = (x as f64 - cx) * ASPECT_X;
+            let r = dx.hypot(dy);
+            if r > radius + 0.65 {
+                continue;
+            }
+            let cell_angle = dy.atan2(dx).rem_euclid(TAU);
+
+            let on_bezel = (r - radius).abs() < 0.52;
+            let on_ring1 = (r - radius * 0.34).abs() < 0.36;
+            let on_ring2 = (r - radius * 0.68).abs() < 0.36;
+            let on_cross = x == cx_i || y == cy_i;
+            let on_grid = (x - cx_i).rem_euclid(6) == 0 && (y - cy_i).rem_euclid(3) == 0;
+
+            let adx = dx.abs();
+            let ady = dy.abs();
+            let beam_ch = if adx < 0.35 * ady {
+                '│'
+            } else if ady < 0.35 * adx {
+                '─'
+            } else if (dx > 0.0 && dy > 0.0) || (dx < 0.0 && dy < 0.0) {
+                '\\'
+            } else {
+                '/'
+            };
+
+            let base = if on_bezel {
+                let ch = if x == cx_i && y < cy_i {
+                    'N'
+                } else if x == cx_i && y > cy_i {
+                    'S'
+                } else if y == cy_i && x > cx_i {
+                    'E'
+                } else if y == cy_i && x < cx_i {
+                    'W'
+                } else if (cell_angle * 12.0 / TAU).fract() < 0.18 {
+                    '∘'
+                } else {
+                    '·'
+                };
+                let is_cardinal = ch == 'N' || ch == 'S' || ch == 'E' || ch == 'W';
+                Some(if is_cardinal {
+                    (ch, Tone::BeamHead, ATTR_BOLD)
+                } else {
+                    (ch, Tone::Bezel, ATTR_NORMAL)
+                })
+            } else if x == cx_i && y == cy_i {
+                Some(('┼', Tone::Bezel, ATTR_NORMAL))
+            } else if on_cross {
+                let ch = if x == cx_i { '│' } else { '─' };
+                Some((ch, Tone::Grid, ATTR_DIM))
+            } else if on_ring1 || on_ring2 {
+                Some(('·', Tone::Grid, ATTR_DIM))
+            } else if on_grid {
+                Some(('+', Tone::Grid, ATTR_DIM))
+            } else {
+                None
+            };
+
+            disc.push(DiscCell {
+                x,
+                y,
+                cell_angle,
+                beam_ok: r <= radius + 0.1 && r >= 0.6,
+                wedge_ok: r <= radius - 0.3 && r >= 0.8,
+                on_ring: on_ring1 || on_ring2,
+                beam_ch,
+                base,
+            });
+        }
     }
 
     Layout {
         cols: cols_u,
         rows: rows_u,
+        radius,
+        blip_count,
         blips,
+        disc,
     }
 }
 
@@ -118,9 +244,12 @@ fn draw_3digits(surf: &mut Surface, x: i32, y: i32, val: i32, fg: Rgb, attrs: u8
     surf.set_glyph(x + 2, y, d0, Some(fg), attrs);
 }
 
+const WEDGE_LUT_LEN: usize = 256;
+
 struct TelemetryRadar {
     sweep_lut: Vec<Rgb>,
     blip_lut: Vec<Rgb>,
+    wedge_lut: [f64; WEDGE_LUT_LEN],
     beam_head: Rgb,
     grid_fg: Rgb,
     bezel_fg: Rgb,
@@ -131,9 +260,15 @@ struct TelemetryRadar {
 impl TelemetryRadar {
     fn new(palette: &str) -> Self {
         let spec = palette_spec(palette);
+        let mut wedge_lut = [0.0_f64; WEDGE_LUT_LEN];
+        for (i, slot) in wedge_lut.iter_mut().enumerate() {
+            let u = i as f64 / (WEDGE_LUT_LEN - 1) as f64;
+            *slot = (1.0 - u).powf(2.1);
+        }
         Self {
             sweep_lut: build_oklab_lut(spec.sweep, 48),
             blip_lut: build_oklab_lut(spec.blip_fade, 48),
+            wedge_lut,
             beam_head: spec.beam_head,
             grid_fg: spec.grid,
             bezel_fg: spec.bezel,
@@ -161,12 +296,10 @@ impl Animation for TelemetryRadar {
         let rows = rows_u as i32;
         let cx = cols as f64 * 0.5;
         let cy = rows as f64 * 0.5;
-        let cx_i = cx.round() as i32;
-        let cy_i = cy.round() as i32;
 
         // Aspect ratio correction so circle looks truly circular in terminal cells
-        let aspect_x = 0.52;
-        let radius = ((cols as f64 * aspect_x * 0.45).min(rows as f64 * 0.44)).max(4.5);
+        let aspect_x = ASPECT_X;
+        let radius = layout.radius;
 
         let sweep_speed = 1.65;
         let sweep_angle = (t * sweep_speed - std::f64::consts::FRAC_PI_2).rem_euclid(TAU);
@@ -174,105 +307,54 @@ impl Animation for TelemetryRadar {
         let s_max = self.sweep_lut.len() - 1;
         let b_max = self.blip_lut.len() - 1;
 
-        // Layer 1 & 2: Coordinate grid, range rings, bezel, and rotating sweep phosphor wedge
-        for y in 0..rows {
-            let dy = y as f64 - cy;
-            for x in 0..cols {
-                let dx = (x as f64 - cx) * aspect_x;
-                let r = dx.hypot(dy);
-                if r > radius + 0.65 {
-                    continue;
-                }
+        // Layer 1 & 2: Coordinate grid, range rings, bezel, and rotating sweep phosphor wedge.
+        // Geometry (radius, angle, rings, substrate) is precomputed per layout (L1).
+        let wedge_span = 1.15;
+        let inv_wedge_scale = (WEDGE_LUT_LEN - 1) as f64 / wedge_span;
+        for cell in &layout.disc {
+            let (x, y) = (cell.x, cell.y);
+            let lag = (sweep_angle - cell.cell_angle).rem_euclid(TAU);
 
-                let cell_angle = dy.atan2(dx).rem_euclid(TAU);
-                let lag = (sweep_angle - cell_angle).rem_euclid(TAU);
+            // Rotating radar sweep line + decaying angular wedge
+            if cell.beam_ok && lag < 0.09 {
+                surf.set_glyph(x, y, cell.beam_ch, Some(self.beam_head), ATTR_BOLD);
+                continue;
+            }
 
-                let on_bezel = (r - radius).abs() < 0.52;
-                let on_ring1 = (r - radius * 0.34).abs() < 0.36;
-                let on_ring2 = (r - radius * 0.68).abs() < 0.36;
-                let on_cross = x == cx_i || y == cy_i;
-                let on_grid = (x - cx_i).rem_euclid(6) == 0 && (y - cy_i).rem_euclid(3) == 0;
+            if cell.wedge_ok && lag < wedge_span {
+                let lut_i = ((lag * inv_wedge_scale) as usize).min(WEDGE_LUT_LEN - 1);
+                let w = self.wedge_lut[lut_i];
+                let s_idx = ((w * s_max as f64) as usize).min(s_max);
+                let fg = self.sweep_lut[s_idx];
+                let ch = if cell.on_ring {
+                    '·'
+                } else if w > 0.62 {
+                    '▒'
+                } else if w > 0.32 {
+                    '░'
+                } else if w > 0.14 {
+                    ':'
+                } else {
+                    '·'
+                };
+                let attr = if w > 0.45 { ATTR_NORMAL } else { ATTR_DIM };
+                surf.set_glyph(x, y, ch, Some(fg), attr);
+                continue;
+            }
 
-                // Rotating radar sweep line + decaying angular wedge
-                if r <= radius + 0.1 && r >= 0.6 && lag < 0.09 {
-                    let adx = dx.abs();
-                    let ady = dy.abs();
-                    let beam_ch = if adx < 0.35 * ady {
-                        '│'
-                    } else if ady < 0.35 * adx {
-                        '─'
-                    } else if (dx > 0.0 && dy > 0.0) || (dx < 0.0 && dy < 0.0) {
-                        '\\'
-                    } else {
-                        '/'
-                    };
-                    surf.set_glyph(x, y, beam_ch, Some(self.beam_head), ATTR_BOLD);
-                    continue;
-                }
-
-                let wedge_span = 1.15;
-                if r <= radius - 0.3 && r >= 0.8 && lag < wedge_span {
-                    let w = (1.0 - lag / wedge_span).powf(2.1);
-                    let s_idx = ((w * s_max as f64) as usize).min(s_max);
-                    let fg = self.sweep_lut[s_idx];
-                    let ch = if on_ring1 || on_ring2 {
-                        '·'
-                    } else if w > 0.62 {
-                        '▒'
-                    } else if w > 0.32 {
-                        '░'
-                    } else if w > 0.14 {
-                        ':'
-                    } else {
-                        '·'
-                    };
-                    let attr = if w > 0.45 { ATTR_NORMAL } else { ATTR_DIM };
-                    surf.set_glyph(x, y, ch, Some(fg), attr);
-                    continue;
-                }
-
-                // Static coordinate substrate
-                if on_bezel {
-                    let ch = if x == cx_i && y < cy_i {
-                        'N'
-                    } else if x == cx_i && y > cy_i {
-                        'S'
-                    } else if y == cy_i && x > cx_i {
-                        'E'
-                    } else if y == cy_i && x < cx_i {
-                        'W'
-                    } else if (cell_angle * 12.0 / TAU).fract() < 0.18 {
-                        '∘'
-                    } else {
-                        '·'
-                    };
-                    let is_cardinal = ch == 'N' || ch == 'S' || ch == 'E' || ch == 'W';
-                    surf.set_glyph(
-                        x,
-                        y,
-                        ch,
-                        Some(if is_cardinal {
-                            self.beam_head
-                        } else {
-                            self.bezel_fg
-                        }),
-                        if is_cardinal { ATTR_BOLD } else { ATTR_NORMAL },
-                    );
-                } else if x == cx_i && y == cy_i {
-                    surf.set_glyph(x, y, '┼', Some(self.bezel_fg), ATTR_NORMAL);
-                } else if on_cross {
-                    let ch = if x == cx_i { '│' } else { '─' };
-                    surf.set_glyph(x, y, ch, Some(self.grid_fg), ATTR_DIM);
-                } else if on_ring1 || on_ring2 {
-                    surf.set_glyph(x, y, '·', Some(self.grid_fg), ATTR_DIM);
-                } else if on_grid {
-                    surf.set_glyph(x, y, '+', Some(self.grid_fg), ATTR_DIM);
-                }
+            // Static coordinate substrate
+            if let Some((ch, tone, attr)) = cell.base {
+                let fg = match tone {
+                    Tone::BeamHead => self.beam_head,
+                    Tone::Bezel => self.bezel_fg,
+                    Tone::Grid => self.grid_fg,
+                };
+                surf.set_glyph(x, y, ch, Some(fg), attr);
             }
         }
 
         // Layer 3: Telemetry blips illuminated by sweep and decaying slowly
-        for blip in &layout.blips {
+        for blip in layout.blips.iter().take(layout.blip_count) {
             let br = radius * (blip.r_frac + 0.04 * (t * 0.45 + blip.radial_phase).sin());
             let btheta = (blip.base_theta + t * blip.ang_speed).rem_euclid(TAU);
 
@@ -347,10 +429,17 @@ impl Animation for TelemetryRadar {
             );
             surf.draw_text(rx, 2, "RNG  16.0 KM", Some(self.grid_fg), None, ATTR_DIM);
 
+            // "TRK  NN ACTIVE" with the live track count (L19), allocation-free.
+            surf.draw_text(2, rows - 2, "TRK  ", Some(self.bezel_fg), None, ATTR_NORMAL);
+            let n = layout.blip_count.min(99);
+            for (i, d) in [n / 10, n % 10].into_iter().enumerate() {
+                let ch = char::from_digit(d as u32, 10).unwrap_or('0');
+                surf.set_glyph(7 + i as i32, rows - 2, ch, Some(self.bezel_fg), ATTR_NORMAL);
+            }
             surf.draw_text(
-                2,
+                9,
                 rows - 2,
-                "TRK  09 ACTIVE",
+                " ACTIVE",
                 Some(self.bezel_fg),
                 None,
                 ATTR_NORMAL,
