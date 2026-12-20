@@ -1,8 +1,8 @@
 use std::f64::consts::{PI, TAU};
 
 use anim_core::{
-    build_oklab_lut, ease_in_out_cubic, ease_out_cubic, hash2d, lerp_rgb, AirflowOpts, AnimError,
-    Animation, AnimationMeta, BoxStyle, Rgb, Surface,
+    build_oklab_lut, ease_in_out_cubic, ease_out_cubic, hash2d, lerp_rgb, tick, AirflowOpts,
+    AnimError, Animation, AnimationMeta, BoxStyle, Rgb, Surface, TICK_PERIOD,
 };
 
 pub const META: AnimationMeta = AnimationMeta {
@@ -31,6 +31,37 @@ const CLOSE_START: f64 = HOLD_END;
 const CLOSE_STAGGER: f64 = 0.055;
 const CLOSE_DUR: f64 = 0.45;
 const CYCLE_DUR: f64 = CLOSE_START + 23.0 * CLOSE_STAGGER + CLOSE_DUR + 0.65;
+
+/// Two-digit labels "00"..="24" (door numbers and the opened-count plaque), so no
+/// per-frame `format!` is needed (M11).
+const DAY_LABELS: [&str; 25] = [
+    "00", "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15",
+    "16", "17", "18", "19", "20", "21", "22", "23", "24",
+];
+
+// Pre-built twinkle variants of the roof crest strings, indexed by `twinkle & 1` (M11).
+const FINIAL_XL: [&str; 2] = ["✦ ★ ✧", "✧ ★ ✦"];
+const FINIAL_XL_W: i32 = 5;
+const ROSETTE: [&str; 2] = ["─── ✦ ❖ ✧ ───", "─── ✧ ❖ ✦ ───"];
+const ROSETTE_W: i32 = 13;
+const FINIAL_SM: [&str; 2] = ["░/✦ ★ ✧\\░", "░/✧ ★ ✦\\░"];
+const FINIAL_SM_W: i32 = 9;
+// Plaque "╡ ✦ NN/24 ✦ ╞" drawn as prefix + DAY_LABELS[n] + suffix.
+const PLAQUE_PRE: &str = "╡ ✦ ";
+const PLAQUE_SUF: &str = "/24 ✦ ╞";
+const PLAQUE_W: i32 = 13;
+
+/// Time wrapped into `[0, TICK_PERIOD)` for sites that add a phase before
+/// truncating (`(t * k + c) as i32`). Identical to `t` for `0 <= t < TICK_PERIOD`,
+/// keeps the truncated value small at any uptime (M3).
+#[inline]
+fn wrap_t(t: f64) -> f64 {
+    if t.is_finite() {
+        t.rem_euclid(TICK_PERIOD)
+    } else {
+        0.0
+    }
+}
 
 const fn icon_color(role: char) -> Rgb {
     match role {
@@ -578,8 +609,36 @@ const XL_ICON_DEFS: [([&str; 5], [&str; 5]); 24] = [
     ),
 ];
 
+#[derive(Clone, Copy)]
+enum IconKind {
+    Star,
+    Pine,
+    Candle,
+    Bell,
+    Snowflake,
+    Gift,
+    Cane,
+    Holly,
+    Snowman,
+    Moon,
+    Lantern,
+    Stocking,
+    Wreath,
+    Comet,
+    Mug,
+    Bauble,
+    Mitten,
+    Sleigh,
+    Dove,
+    House,
+    Sparkle,
+    Crystal,
+    Bow,
+    GrandStar,
+}
+
 struct IconDef {
-    kind: &'static str,
+    kind: IconKind,
     l_glyphs: [&'static str; 3],
     l_roles: [&'static str; 3],
     c_glyphs: [&'static str; 3],
@@ -590,7 +649,7 @@ struct IconDef {
 
 const ICON_DEFS: [IconDef; 24] = [
     IconDef {
-        kind: "star",
+        kind: IconKind::Star,
         l_glyphs: ["  \\ ✧ /  ", " ─ ✦★✦ ─ ", "  / │ \\  "],
         l_roles: ["..G.Y.G..", ".G.YYY.G.", "..G.G.G.."],
         c_glyphs: [" \\✦/  ", " ─★─  ", " /│\\  "],
@@ -599,7 +658,7 @@ const ICON_DEFS: [IconDef; 24] = [
         tiny_r: 'Y',
     },
     IconDef {
-        kind: "pine",
+        kind: IconKind::Pine,
         l_glyphs: ["    ★    ", "  /o▲*\\  ", " /•▓o▓*\\ "],
         l_roles: ["....Y....", "..EREYR..", ".ECEGYRE."],
         c_glyphs: ["  ★   ", " /▲\\  ", "/o▓*\\ "],
@@ -608,7 +667,7 @@ const ICON_DEFS: [IconDef; 24] = [
         tiny_r: 'E',
     },
     IconDef {
-        kind: "candle",
+        kind: IconKind::Candle,
         l_glyphs: ["   ·✧·   ", "   ░▓░   ", " ═▒███▒═ "],
         l_roles: ["...OYO...", "...OAO...", ".GWWWWWG."],
         c_glyphs: ["  ✧   ", " ░▓░  ", " ═█═  "],
@@ -617,7 +676,7 @@ const ICON_DEFS: [IconDef; 24] = [
         tiny_r: 'A',
     },
     IconDef {
-        kind: "bell",
+        kind: IconKind::Bell,
         l_glyphs: ["  ♪_∩_   ", "  /▒▓▒\\  ", "  ╰─o─╯  "],
         l_roles: ["..YRGR...", "..GGYGG..", "..GGYGG.."],
         c_glyphs: [" _∩_  ", "/▒▓▒\\ ", "  o   "],
@@ -626,7 +685,7 @@ const ICON_DEFS: [IconDef; 24] = [
         tiny_r: 'G',
     },
     IconDef {
-        kind: "snowflake",
+        kind: IconKind::Snowflake,
         l_glyphs: [" ✧\\ │ /✧ ", " ── ❄ ── ", " ✧/ │ \\✧ "],
         l_roles: [".CC.W.CC.", ".CC.W.CC.", ".CC.W.CC."],
         c_glyphs: [" \\│/  ", " ─❄─  ", " /│\\  "],
@@ -635,7 +694,7 @@ const ICON_DEFS: [IconDef; 24] = [
         tiny_r: 'C',
     },
     IconDef {
-        kind: "gift",
+        kind: IconKind::Gift,
         l_glyphs: ["  ╭⋈_⋈╮  ", "  ┌─┼─┐  ", "  └─◫─┘  "],
         l_roles: ["..GGYGG..", "..RGYGR..", "..RGRGR.."],
         c_glyphs: ["  ⋈   ", "┌─┼─┐ ", "└─◫─┘ "],
@@ -644,7 +703,7 @@ const ICON_DEFS: [IconDef; 24] = [
         tiny_r: 'R',
     },
     IconDef {
-        kind: "cane",
+        kind: IconKind::Cane,
         l_glyphs: ["   ╭▓╮   ", "  ·▒ ╵·  ", "   ▓▒    "],
         l_roles: ["...RWR...", "..CW.RC..", "...RW...."],
         c_glyphs: [" ╭▓╮  ", " ▒ ╵  ", " ▓    "],
@@ -653,7 +712,7 @@ const ICON_DEFS: [IconDef; 24] = [
         tiny_r: 'R',
     },
     IconDef {
-        kind: "holly",
+        kind: IconKind::Holly,
         l_glyphs: ["  ♣ ● ♣  ", " ♣\\•●•/♣ ", "   ~♣~   "],
         l_roles: ["..E.R.E..", ".EEPRPEE.", "...EEE..."],
         c_glyphs: [" ♣●♣  ", " \\•/  ", "  ♣   "],
@@ -662,7 +721,7 @@ const ICON_DEFS: [IconDef; 24] = [
         tiny_r: 'E',
     },
     IconDef {
-        kind: "snowman",
+        kind: IconKind::Snowman,
         l_glyphs: ["   _▲_   ", "  (°·°)  ", " ╰(░▓░)╯ "],
         l_roles: ["...RWR...", "..WWAWW..", ".BWRWRWB."],
         c_glyphs: [" _▲_  ", "(°·°) ", "(░▓░) "],
@@ -671,7 +730,7 @@ const ICON_DEFS: [IconDef; 24] = [
         tiny_r: 'W',
     },
     IconDef {
-        kind: "moon",
+        kind: IconKind::Moon,
         l_glyphs: ["  · ☾ ✦  ", "  ✧(▒ ·  ", "   ╰──✧  "],
         l_roles: ["..C.Y.Y..", "..CYG.C..", "...GGGY.."],
         c_glyphs: [" ·☾✦  ", " (▒   ", " ✧╰·  "],
@@ -680,7 +739,7 @@ const ICON_DEFS: [IconDef; 24] = [
         tiny_r: 'Y',
     },
     IconDef {
-        kind: "lantern",
+        kind: IconKind::Lantern,
         l_glyphs: ["   ╭∩╮   ", "  │░◈░│  ", "  ╰═▓═╯  "],
         l_roles: ["...GGG...", "..GOYOG..", "..GAAAG.."],
         c_glyphs: [" ╭∩╮  ", " │◈│  ", " ╰═╯  "],
@@ -689,7 +748,7 @@ const ICON_DEFS: [IconDef; 24] = [
         tiny_r: 'A',
     },
     IconDef {
-        kind: "stocking",
+        kind: IconKind::Stocking,
         l_glyphs: ["   ▓▓▓   ", "   ▒*▒   ", "  ╰▓▓▓┘  "],
         l_roles: ["...WWW...", "...RYR...", "..RRRRR.."],
         c_glyphs: [" ▓▓▓  ", " ▒▒   ", "╰▓▓┘  "],
@@ -698,7 +757,7 @@ const ICON_DEFS: [IconDef; 24] = [
         tiny_r: 'R',
     },
     IconDef {
-        kind: "wreath",
+        kind: IconKind::Wreath,
         l_glyphs: ["  ╭♣◎♣╮  ", "  │• •│  ", "  ╰♣⋈♣╯  "],
         l_roles: ["..EEYEE..", "..EP.PE..", "..EEREE.."],
         c_glyphs: ["╭♣◎♣╮ ", "│• •│ ", "╰─⋈─╯ "],
@@ -707,7 +766,7 @@ const ICON_DEFS: [IconDef; 24] = [
         tiny_r: 'E',
     },
     IconDef {
-        kind: "comet",
+        kind: IconKind::Comet,
         l_glyphs: [" ···══✦  ", "  ··──☄✧ ", "    ·✧   "],
         l_roles: [".CCCGGY..", "..CCGGYY.", "....CY..."],
         c_glyphs: [" ·═✦  ", " ·─☄  ", "  ·✧  "],
@@ -716,7 +775,7 @@ const ICON_DEFS: [IconDef; 24] = [
         tiny_r: 'Y',
     },
     IconDef {
-        kind: "mug",
+        kind: IconKind::Mug,
         l_glyphs: ["  ~ ∿ ~  ", "  │▓▓├─╮ ", "  ╰══┴─╯ "],
         l_roles: ["..W.W.W..", "..RBBBRR.", "..RGRRRR."],
         c_glyphs: [" ~ ∿  ", "│▓├─╮ ", "╰─┴─╯ "],
@@ -725,7 +784,7 @@ const ICON_DEFS: [IconDef; 24] = [
         tiny_r: 'B',
     },
     IconDef {
-        kind: "bauble",
+        kind: IconKind::Bauble,
         l_glyphs: ["   ╭╨╮   ", "  (✧◉▒)  ", "  ·╰─╯·  "],
         l_roles: ["...GYG...", "..RYPRP..", "..CRRRG.."],
         c_glyphs: ["  ╨   ", "(✧◉▒) ", " ╰─╯  "],
@@ -734,7 +793,7 @@ const ICON_DEFS: [IconDef; 24] = [
         tiny_r: 'R',
     },
     IconDef {
-        kind: "mitten",
+        kind: IconKind::Mitten,
         l_glyphs: ["  ╭───╮  ", " ╭┤♠▓▒│  ", "  ╰▓▓▓╯  "],
         l_roles: ["..RRRRR..", ".RRWRRR..", "..WWWWW.."],
         c_glyphs: [" ╭──╮ ", "╭┤♠▒│ ", " ╰▓▓╯ "],
@@ -743,7 +802,7 @@ const ICON_DEFS: [IconDef; 24] = [
         tiny_r: 'R',
     },
     IconDef {
-        kind: "sleigh",
+        kind: IconKind::Sleigh,
         l_glyphs: ["  ✦ ╭─╮  ", "  ╰─▓▓▓╮ ", "  ═╩═══╩ "],
         l_roles: ["..Y.RRR..", "..RRRRRR.", "..GGGGGG."],
         c_glyphs: [" ✦╭─╮ ", "╰─▓▓╮ ", "═╩══╩ "],
@@ -752,7 +811,7 @@ const ICON_DEFS: [IconDef; 24] = [
         tiny_r: 'R',
     },
     IconDef {
-        kind: "dove",
+        kind: IconKind::Dove,
         l_glyphs: ["  \\ ❦ /  ", "  ─═▓═─  ", "   · ✦   "],
         l_roles: ["..C.W.C..", "..WWWWW..", "...Y.Y..."],
         c_glyphs: [" \\❦/  ", " ─▓─  ", "  ✦   "],
@@ -761,7 +820,7 @@ const ICON_DEFS: [IconDef; 24] = [
         tiny_r: 'W',
     },
     IconDef {
-        kind: "house",
+        kind: IconKind::House,
         l_glyphs: ["   /▲\\~  ", "  /─⌂─\\  ", "  │▒█▒│  "],
         l_roles: ["...RRRW..", "..RRYRR..", "..BGYGB.."],
         c_glyphs: [" /▲\\  ", "/─⌂─\\ ", "│▒█▒│ "],
@@ -770,7 +829,7 @@ const ICON_DEFS: [IconDef; 24] = [
         tiny_r: 'B',
     },
     IconDef {
-        kind: "sparkle",
+        kind: IconKind::Sparkle,
         l_glyphs: ["  · ✦ ·  ", " ✧─ + ─✧ ", "  · ✦ ·  "],
         l_roles: ["..C.Y.C..", ".YG.Y.GY.", "..C.Y.C.."],
         c_glyphs: [" ·✦·  ", "✧─+─✧ ", " ·✦·  "],
@@ -779,7 +838,7 @@ const ICON_DEFS: [IconDef; 24] = [
         tiny_r: 'Y',
     },
     IconDef {
-        kind: "crystal",
+        kind: IconKind::Crystal,
         l_glyphs: ["  ·/◆\\·  ", "  < ❖ >  ", "  ·\\◆/·  "],
         l_roles: ["..CCCCW..", "..C.W.C..", "..WCCCC.."],
         c_glyphs: [" /◆\\  ", " <❖>  ", " \\◆/  "],
@@ -788,7 +847,7 @@ const ICON_DEFS: [IconDef; 24] = [
         tiny_r: 'C',
     },
     IconDef {
-        kind: "bow",
+        kind: IconKind::Bow,
         l_glyphs: ["  ╭─●─╮  ", "  ╰─⋈─╯  ", "  / · \\  "],
         l_roles: ["..RRPRR..", "..RRGRR..", "..R.Y.R.."],
         c_glyphs: ["╭─●─╮ ", "╰─⋈─╯ ", " / \\  "],
@@ -797,7 +856,7 @@ const ICON_DEFS: [IconDef; 24] = [
         tiny_r: 'R',
     },
     IconDef {
-        kind: "grand_star",
+        kind: IconKind::GrandStar,
         l_glyphs: [" ✧ \\│/ ✧ ", " ── ★ ── ", " ✦ /│\\ ✦ "],
         l_roles: [".Y.GYG.Y.", ".GG.Y.GG.", ".Y.GYG.Y."],
         c_glyphs: ["✧\\│/✧ ", "──★── ", "✦/│\\✦ "],
@@ -963,156 +1022,150 @@ fn draw_animated_icon(
         2
     };
 
-    let (ix, iy, iw, ih, glyph_rows, role_rows): (i32, i32, i32, usize, Vec<&str>, Vec<&str>) =
-        if mode >= 2 {
-            let day_tag = format!("{:02}", idx + 1);
-            let day_bytes = day_tag.as_bytes();
-            let corner_fg = if is_grand { aura_fg } else { wood_fg };
-            let corner_at = if is_grand { aura_attrs } else { 2 };
-            surf.set_glyph(dx, dy, '╭', Some(corner_fg), corner_at);
-            surf.set_glyph(dx + dw - 1, dy, '╮', Some(corner_fg), corner_at);
-            surf.set_glyph(dx, dy + dh - 1, '╰', Some(corner_fg), corner_at);
-            surf.set_glyph(dx + dw - 1, dy + dh - 1, '╯', Some(corner_fg), corner_at);
+    #[allow(clippy::type_complexity)]
+    let (ix, iy, iw, glyph_rows, role_rows): (
+        i32,
+        i32,
+        i32,
+        &'static [&'static str],
+        &'static [&'static str],
+    ) = if mode >= 2 {
+        let day_bytes = DAY_LABELS[idx + 1].as_bytes();
+        let corner_fg = if is_grand { aura_fg } else { wood_fg };
+        let corner_at = if is_grand { aura_attrs } else { 2 };
+        surf.set_glyph(dx, dy, '╭', Some(corner_fg), corner_at);
+        surf.set_glyph(dx + dw - 1, dy, '╮', Some(corner_fg), corner_at);
+        surf.set_glyph(dx, dy + dh - 1, '╰', Some(corner_fg), corner_at);
+        surf.set_glyph(dx + dw - 1, dy + dh - 1, '╯', Some(corner_fg), corner_at);
 
-            let t4 = (t * 4.0) as i32;
-            for x in (dx + 1)..(dx + dw - 1) {
-                let rel = x - dx;
-                if is_grand {
-                    let top_ch = if (x + t4).rem_euclid(3) == 0 {
-                        '✦'
-                    } else {
-                        '═'
-                    };
-                    let bot_ch = if (x + t4).rem_euclid(3) == 1 {
-                        '✧'
-                    } else {
-                        '═'
-                    };
-                    surf.set_glyph(x, dy, top_ch, Some(aura_fg), aura_attrs);
-                    surf.set_glyph(x, dy + dh - 1, bot_ch, Some(aura_fg), aura_attrs);
+        let t4 = tick(t, 4.0);
+        for x in (dx + 1)..(dx + dw - 1) {
+            let rel = x - dx;
+            if is_grand {
+                let top_ch = if x.wrapping_add(t4).rem_euclid(3) == 0 {
+                    '✦'
                 } else {
-                    if rel == 1 || rel == 2 {
-                        surf.set_glyph(
-                            x,
-                            dy,
-                            day_bytes[(rel - 1) as usize] as char,
-                            Some(niche_fg),
-                            2,
-                        );
-                    } else if rel == dw / 2 {
-                        surf.set_glyph(x, dy, '·', Some(aura_fg), 2);
-                    } else {
-                        surf.set_glyph(x, dy, '─', Some(wood_fg), 2);
-                    }
-                    let bot_ch = if rel == 1 || rel == dw - 2 {
-                        '░'
-                    } else if rel == dw / 2 {
-                        '·'
-                    } else {
-                        '─'
-                    };
+                    '═'
+                };
+                let bot_ch = if x.wrapping_add(t4).rem_euclid(3) == 1 {
+                    '✧'
+                } else {
+                    '═'
+                };
+                surf.set_glyph(x, dy, top_ch, Some(aura_fg), aura_attrs);
+                surf.set_glyph(x, dy + dh - 1, bot_ch, Some(aura_fg), aura_attrs);
+            } else {
+                if rel == 1 || rel == 2 {
                     surf.set_glyph(
                         x,
-                        dy + dh - 1,
-                        bot_ch,
-                        Some(if bot_ch != '─' { aura_fg } else { wood_fg }),
+                        dy,
+                        day_bytes[(rel - 1) as usize] as char,
+                        Some(niche_fg),
                         2,
                     );
+                } else if rel == dw / 2 {
+                    surf.set_glyph(x, dy, '·', Some(aura_fg), 2);
+                } else {
+                    surf.set_glyph(x, dy, '─', Some(wood_fg), 2);
                 }
-            }
-
-            for ry in (dy + 1)..(dy + dh - 1) {
-                let d = ry - dy;
-                let mid_a = dh / 2;
-                let mid_b = dh / 2 - if dh >= 6 { 1 } else { 0 };
-                let is_mid = d == mid_a || d == mid_b;
-                let side_ch = if is_grand {
-                    '▒'
-                } else if is_mid {
+                let bot_ch = if rel == 1 || rel == dw - 2 {
                     '░'
+                } else if rel == dw / 2 {
+                    '·'
                 } else {
-                    '│'
+                    '─'
                 };
-                let side_fg = if is_grand || side_ch == '░' {
-                    aura_fg
-                } else {
-                    wood_fg
-                };
-                let side_at = if is_grand { aura_attrs } else { 2 };
-                surf.set_glyph(dx, ry, side_ch, Some(side_fg), side_at);
-                surf.set_glyph(dx + dw - 1, ry, side_ch, Some(side_fg), side_at);
+                surf.set_glyph(
+                    x,
+                    dy + dh - 1,
+                    bot_ch,
+                    Some(if bot_ch != '─' { aura_fg } else { wood_fg }),
+                    2,
+                );
             }
+        }
 
-            if dw >= 15 && dh >= 7 {
-                let (xl_g, xl_r) = &XL_ICON_DEFS[idx];
-                (
-                    dx + (dw - 13) / 2,
-                    dy + (dh - 5) / 2,
-                    13,
-                    5,
-                    xl_g.to_vec(),
-                    xl_r.to_vec(),
-                )
-            } else if dw >= 15 && dh >= 6 {
-                let (xl_g, xl_r) = &XL_ICON_DEFS[idx];
-                (
-                    dx + (dw - 13) / 2,
-                    dy + 1,
-                    13,
-                    4,
-                    xl_g[..4].to_vec(),
-                    xl_r[..4].to_vec(),
-                )
+        for ry in (dy + 1)..(dy + dh - 1) {
+            let d = ry - dy;
+            let mid_a = dh / 2;
+            let mid_b = dh / 2 - if dh >= 6 { 1 } else { 0 };
+            let is_mid = d == mid_a || d == mid_b;
+            let side_ch = if is_grand {
+                '▒'
+            } else if is_mid {
+                '░'
             } else {
-                (
-                    dx + (dw - 9) / 2,
-                    dy + (dh - 3) / 2,
-                    9,
-                    3,
-                    icon.l_glyphs.to_vec(),
-                    icon.l_roles.to_vec(),
-                )
-            }
-        } else if mode == 1 && dh >= 3 && dw >= 8 {
-            for ry in dy..(dy + dh) {
-                let ch = if is_grand && ry == dy + dh / 2 {
-                    '▒'
-                } else {
-                    '░'
-                };
-                surf.set_glyph(dx, ry, ch, Some(aura_fg), aura_attrs);
-                surf.set_glyph(dx + dw - 1, ry, ch, Some(aura_fg), aura_attrs);
-            }
+                '│'
+            };
+            let side_fg = if is_grand || side_ch == '░' {
+                aura_fg
+            } else {
+                wood_fg
+            };
+            let side_at = if is_grand { aura_attrs } else { 2 };
+            surf.set_glyph(dx, ry, side_ch, Some(side_fg), side_at);
+            surf.set_glyph(dx + dw - 1, ry, side_ch, Some(side_fg), side_at);
+        }
+
+        if dw >= 15 && dh >= 7 {
+            let (xl_g, xl_r) = &XL_ICON_DEFS[idx];
             (
-                dx + (dw - 6) / 2,
-                dy + (dh - 3) / 2,
-                6,
-                3,
-                icon.c_glyphs.to_vec(),
-                icon.c_roles.to_vec(),
+                dx + (dw - 13) / 2,
+                dy + (dh - 5) / 2,
+                13,
+                &xl_g[..],
+                &xl_r[..],
             )
-        } else if dh >= 3 && dw >= 6 {
-            (dx, dy, 6, 3, icon.c_glyphs.to_vec(), icon.c_roles.to_vec())
+        } else if dw >= 15 && dh >= 6 {
+            let (xl_g, xl_r) = &XL_ICON_DEFS[idx];
+            (dx + (dw - 13) / 2, dy + 1, 13, &xl_g[..4], &xl_r[..4])
         } else {
-            let fg = icon_color(icon.tiny_r);
-            surf.set_glyph(dx + dw / 2, dy + dh / 2, icon.tiny_g, Some(fg), 1);
-            return;
-        };
+            (
+                dx + (dw - 9) / 2,
+                dy + (dh - 3) / 2,
+                9,
+                &icon.l_glyphs[..],
+                &icon.l_roles[..],
+            )
+        }
+    } else if mode == 1 && dh >= 3 && dw >= 8 {
+        for ry in dy..(dy + dh) {
+            let ch = if is_grand && ry == dy + dh / 2 {
+                '▒'
+            } else {
+                '░'
+            };
+            surf.set_glyph(dx, ry, ch, Some(aura_fg), aura_attrs);
+            surf.set_glyph(dx + dw - 1, ry, ch, Some(aura_fg), aura_attrs);
+        }
+        (
+            dx + (dw - 6) / 2,
+            dy + (dh - 3) / 2,
+            6,
+            &icon.c_glyphs[..],
+            &icon.c_roles[..],
+        )
+    } else if dh >= 3 && dw >= 6 {
+        (dx, dy, 6, &icon.c_glyphs[..], &icon.c_roles[..])
+    } else {
+        let fg = icon_color(icon.tiny_r);
+        surf.set_glyph(dx + dw / 2, dy + dh / 2, icon.tiny_g, Some(fg), 1);
+        return;
+    };
 
     if reveal < 0.28 {
         return;
     }
 
-    let step4 = ((t * 4.5 + idx as f64 * 0.6).floor() as i32).rem_euclid(4) as usize;
-    let step3 = ((t * 3.6 + idx as f64 * 0.8).floor() as i32).rem_euclid(3) as usize;
-    let step2 = ((t * 2.5 + idx as f64 * 0.5).floor() as i32 & 1) as usize;
+    let tw = wrap_t(t);
+    let step4 = ((tw * 4.5 + idx as f64 * 0.6).floor() as i32).rem_euclid(4) as usize;
+    let step3 = ((tw * 3.6 + idx as f64 * 0.8).floor() as i32).rem_euclid(3) as usize;
+    let step2 = ((tw * 2.5 + idx as f64 * 0.5).floor() as i32 & 1) as usize;
     let bright_mix = ((reveal - 0.25) / 0.55).clamp(0.0, 1.0);
     let mid_glow = glow_lut[(glow_max as f64 * 0.5) as usize];
 
-    for ry_u in 0..ih {
+    for (ry_u, (&grow, &rrow)) in glyph_rows.iter().zip(role_rows.iter()).enumerate() {
         let ry = ry_u as i32;
-        let grow = glyph_rows[ry_u];
-        let rrow = role_rows[ry_u];
         for (rx_u, (mut ch, role)) in grow.chars().zip(rrow.chars()).enumerate() {
             let rx = rx_u as i32;
             if ch == ' ' || role == '.' {
@@ -1127,14 +1180,14 @@ fn draw_animated_icon(
             };
 
             match icon.kind {
-                "star" => {
+                IconKind::Star => {
                     if ch == '✧' || ch == '✦' {
                         ch = ['✦', '✧', '*', '+'][(step4 + rx_u + ry_u) % 4];
                     } else if ch == '★' {
                         attrs = if step2 == 0 { 1 } else { 0 };
                     }
                 }
-                "pine" => {
+                IconKind::Pine => {
                     if matches!(ch, 'o' | '*' | '•') {
                         let palette_cycle = ['R', 'C', 'Y', 'G'];
                         fg = icon_color(palette_cycle[(step4 + rx_u + ry_u) % 4]);
@@ -1144,7 +1197,7 @@ fn draw_animated_icon(
                         attrs = 1;
                     }
                 }
-                "candle" => {
+                IconKind::Candle => {
                     if ry == 0 && ch == '✧' {
                         ch = ['✧', '✦', '^', '*'][step4];
                         fg = icon_color(if step2 == 0 { 'Y' } else { 'A' });
@@ -1153,7 +1206,7 @@ fn draw_animated_icon(
                         attrs = if step2 != 0 { 2 } else { 0 };
                     }
                 }
-                "bell" => {
+                IconKind::Bell => {
                     if ch == 'o' {
                         let shift = [-1, 0, 1, 0][step4];
                         if shift != 0 {
@@ -1166,7 +1219,7 @@ fn draw_animated_icon(
                         attrs = if even { 1 } else { 2 };
                     }
                 }
-                "snowflake" => {
+                IconKind::Snowflake => {
                     if ch == '❄' {
                         ch = ['❄', '❅', '❆'][step3];
                         attrs = 1;
@@ -1178,26 +1231,26 @@ fn draw_animated_icon(
                         };
                     }
                 }
-                "gift" => {
+                IconKind::Gift => {
                     if matches!(ch, '⋈' | '╭' | '╮' | '┼') {
                         fg = icon_color(if ((step2 + rx_u) & 1) == 0 { 'Y' } else { 'G' });
                         attrs = 1;
                     }
                 }
-                "cane" => {
+                IconKind::Cane => {
                     if ch == '▓' || ch == '▒' {
                         let is_red = ((ry_u + rx_u + step3) & 1) == 0;
                         fg = icon_color(if is_red { 'R' } else { 'W' });
                         attrs = if !is_red { 1 } else { 0 };
                     }
                 }
-                "holly" => {
+                IconKind::Holly => {
                     if matches!(ch, '●' | '◉' | '•') {
                         fg = icon_color(if ((step4 + rx_u) & 1) == 0 { 'P' } else { 'R' });
                         attrs = 1;
                     }
                 }
-                "snowman" => {
+                IconKind::Snowman => {
                     if ch == '▓' {
                         fg = icon_color(if step2 == 0 { 'R' } else { 'G' });
                     } else if ch == '·' {
@@ -1211,13 +1264,13 @@ fn draw_animated_icon(
                         };
                     }
                 }
-                "moon" => {
+                IconKind::Moon => {
                     if matches!(ch, '✦' | '✧' | '·') {
                         ch = ['✦', '✧', '·'][(step3 + ry_u + rx_u) % 3];
                         attrs = if ch == '✦' { 1 } else { 2 };
                     }
                 }
-                "lantern" => {
+                IconKind::Lantern => {
                     if ch == '◈' {
                         ch = ['◈', '❖', '✦'][step3];
                         fg = icon_color(if step2 == 0 { 'Y' } else { 'A' });
@@ -1226,7 +1279,7 @@ fn draw_animated_icon(
                         attrs = if step2 != 0 { 2 } else { 0 };
                     }
                 }
-                "stocking" => {
+                IconKind::Stocking => {
                     if ry == 0 {
                         attrs = 1;
                     } else if ch == '*' || ch == '◇' {
@@ -1234,13 +1287,13 @@ fn draw_animated_icon(
                         attrs = 1;
                     }
                 }
-                "wreath" => {
+                IconKind::Wreath => {
                     if matches!(ch, '•' | '◎' | '✧') {
                         fg = icon_color(if ((step4 + rx_u) & 1) == 0 { 'Y' } else { 'R' });
                         attrs = 1;
                     }
                 }
-                "comet" => {
+                IconKind::Comet => {
                     if matches!(ch, '·' | '─' | '═') {
                         attrs = if (rx_u + step4).is_multiple_of(3) {
                             1
@@ -1251,7 +1304,7 @@ fn draw_animated_icon(
                         attrs = 1;
                     }
                 }
-                "mug" => {
+                IconKind::Mug => {
                     if ry == 0 && (ch == '~' || ch == '∿') {
                         ch = ['~', '∿', '·'][(step3 + rx_u) % 3];
                         attrs = if step2 != 0 { 2 } else { 0 };
@@ -1260,25 +1313,25 @@ fn draw_animated_icon(
                         attrs = 1;
                     }
                 }
-                "bauble" => {
+                IconKind::Bauble => {
                     if matches!(ch, '✧' | '◉' | '◆' | '◇') {
                         fg = icon_color(if ((step2 + rx_u) & 1) == 0 { 'Y' } else { 'P' });
                         attrs = 1;
                     }
                 }
-                "mitten" => {
+                IconKind::Mitten => {
                     if ch == '♠' || ch == '❄' {
                         fg = icon_color(if step2 == 0 { 'W' } else { 'C' });
                         attrs = 1;
                     }
                 }
-                "sleigh" => {
+                IconKind::Sleigh => {
                     if ch == '✦' || ch == '✧' {
                         ch = ['✦', '✧', '·'][(step3 + ry_u) % 3];
                         attrs = 1;
                     }
                 }
-                "dove" => {
+                IconKind::Dove => {
                     if ry == 0 && (ch == '\\' || ch == '/') {
                         ch = if step2 == 0 {
                             let idx_c = (if rx > iw / 2 { 1 } else { 0 }) ^ step2;
@@ -1289,7 +1342,7 @@ fn draw_animated_icon(
                         attrs = 1;
                     }
                 }
-                "house" => {
+                IconKind::House => {
                     if ch == '█' {
                         fg = icon_color(if step2 == 0 { 'Y' } else { 'A' });
                         attrs = 1;
@@ -1298,19 +1351,19 @@ fn draw_animated_icon(
                         attrs = 2;
                     }
                 }
-                "sparkle" => {
+                IconKind::Sparkle => {
                     if matches!(ch, '✦' | '✧' | '+') {
                         ch = ['✦', '✧', '+', '*'][(step4 + rx_u + ry_u) % 4];
                         attrs = 1;
                     }
                 }
-                "crystal" => {
+                IconKind::Crystal => {
                     if ch == '❖' || ch == '◆' {
                         fg = icon_color(if (step3 + ry_u) == 2 { 'W' } else { 'C' });
                         attrs = 1;
                     }
                 }
-                "bow" => {
+                IconKind::Bow => {
                     if matches!(ch, '●' | '⋈' | '◈') {
                         fg = icon_color(if (ch == '⋈' || ch == '◈') && step2 == 0 {
                             'Y'
@@ -1320,7 +1373,7 @@ fn draw_animated_icon(
                         attrs = 1;
                     }
                 }
-                "grand_star" => {
+                IconKind::GrandStar => {
                     if ch == '✦' || ch == '✧' {
                         ch = ['✦', '✧', '*', '+'][(step4 + rx_u + ry_u) % 4];
                         attrs = 1;
@@ -1333,7 +1386,6 @@ fn draw_animated_icon(
                         attrs = if even { 1 } else { 0 };
                     }
                 }
-                _ => {}
             }
 
             if bright_mix < 1.0 {
@@ -1364,7 +1416,7 @@ fn draw_door(
 ) {
     let (open_amt, age) = door_open_amount(idx, tc);
     let is_grand = idx == 23;
-    let label = format!("{:02}", idx + 1);
+    let label = DAY_LABELS[idx + 1];
     let door_mid = door_lut[door_lut.len() / 2];
     let door_dark = door_lut[0];
     let door_bright = door_lut[door_lut.len() - 1];
@@ -1461,7 +1513,7 @@ fn draw_door(
         surf.draw_text(
             num_x,
             num_y,
-            &label,
+            label,
             Some(n_fg),
             None,
             if is_next || is_grand { 1 } else { 0 },
@@ -1519,7 +1571,7 @@ fn draw_door(
                 surf.draw_text(
                     dx + (leaf_w - 2) / 2,
                     dy + dh / 2,
-                    &label,
+                    label,
                     Some(num_fg),
                     None,
                     0,
@@ -1595,7 +1647,7 @@ fn draw_christmas_lights_top(
         return;
     }
 
-    let chase = (t * 3.8) as i32;
+    let chase = tick(t, 3.8);
     if roof_h >= 4 && cab_y >= 5 {
         let span_l = 1.max(cab_x - 14);
         let span_r = (cols - 2).min(cab_x + cab_w + 13);
@@ -1622,9 +1674,10 @@ fn draw_christmas_lights_top(
 
             if off % 4 == 2 && wire_y + 1 < cab_y - 3 {
                 let bulb_idx = off / 4;
-                let c_fg = fairy_colors[((bulb_idx + (chase / 3)) as usize) % fairy_colors.len()];
-                let lit = ((bulb_idx + chase) % 3) != 0;
-                let bright = ((bulb_idx + chase) % 5) == 0;
+                let c_fg =
+                    fairy_colors[(bulb_idx.wrapping_add(chase / 3) as usize) % fairy_colors.len()];
+                let lit = (bulb_idx.wrapping_add(chase) % 3) != 0;
+                let bright = (bulb_idx.wrapping_add(chase) % 5) == 0;
                 let bulb_y = wire_y + 1;
                 if bright {
                     surf.set_glyph(x, bulb_y, '✦', Some(c_fg), 1);
@@ -1664,7 +1717,8 @@ fn draw_chalet_roof(
 
     let cols = surf.cols as i32;
     let center_x = cab_x + cab_w / 2;
-    let twinkle = (t * 3.4) as i32;
+    let twinkle = tick(t, 3.4);
+    let tw_parity = (twinkle & 1) as usize;
 
     if roof_h >= 4 && cab_w >= 64 {
         let eave_l = 0.max(cab_x - 3);
@@ -1672,14 +1726,10 @@ fn draw_chalet_roof(
         let apex_y = cab_y - 4;
 
         if apex_y >= 0 {
-            let star_l = if (twinkle & 1) == 0 { '✦' } else { '✧' };
-            let star_r = if (twinkle & 1) == 0 { '✧' } else { '✦' };
-            let finial = format!("{star_l} ★ {star_r}");
-            let finial_w = finial.chars().count() as i32;
             surf.draw_text(
-                center_x - finial_w / 2,
+                center_x - FINIAL_XL_W / 2,
                 apex_y,
-                &finial,
+                FINIAL_XL[tw_parity],
                 Some(crest_fg),
                 None,
                 1,
@@ -1698,10 +1748,11 @@ fn draw_chalet_roof(
             let lx = eave_l.max(center_x - dx_span);
             let rx = eave_r.min(center_x + dx_span);
 
-            let eave_c_l = fairy_colors[((step + twinkle) as usize) % fairy_colors.len()];
-            let eave_c_r = fairy_colors[((step + twinkle + 2) as usize) % fairy_colors.len()];
-            let l_on = ((step + twinkle) & 1) == 0;
-            let r_on = ((step + twinkle + 1) & 1) == 0;
+            let st = step.wrapping_add(twinkle);
+            let eave_c_l = fairy_colors[(st as usize) % fairy_colors.len()];
+            let eave_c_r = fairy_colors[(st.wrapping_add(2) as usize) % fairy_colors.len()];
+            let l_on = (st & 1) == 0;
+            let r_on = (st.wrapping_add(1) & 1) == 0;
             surf.set_glyph(
                 lx - 1,
                 ry,
@@ -1736,26 +1787,18 @@ fn draw_chalet_roof(
                 for x in (lx + 2)..(rx - 1) {
                     let rel = x - lx;
                     if rel % 6 == 0 {
-                        let c_fg =
-                            fairy_colors[((rel / 6 + twinkle) as usize) % fairy_colors.len()];
-                        let ch = if ((rel / 6 + twinkle) & 1) == 0 {
-                            '●'
-                        } else {
-                            '◈'
-                        };
+                        let rt = (rel / 6).wrapping_add(twinkle);
+                        let c_fg = fairy_colors[(rt as usize) % fairy_colors.len()];
+                        let ch = if (rt & 1) == 0 { '●' } else { '◈' };
                         surf.set_glyph(x, ry, ch, Some(c_fg), 1);
                     } else if rel % 3 == 0 {
                         surf.set_glyph(x, ry, '─', Some(wood_fg), 2);
                     }
                 }
-                let s_l = if (twinkle & 1) == 0 { '✦' } else { '✧' };
-                let s_r = if (twinkle & 1) == 0 { '✧' } else { '✦' };
-                let rosette = format!("─── {s_l} ❖ {s_r} ───");
-                let rosette_w = rosette.chars().count() as i32;
                 surf.draw_text(
-                    center_x - rosette_w / 2,
+                    center_x - ROSETTE_W / 2,
                     ry,
-                    &rosette,
+                    ROSETTE[tw_parity],
                     Some(crest_fg),
                     None,
                     1,
@@ -1764,9 +1807,10 @@ fn draw_chalet_roof(
                 for x in (lx + 2)..(rx - 1) {
                     let k = x - lx;
                     if k % 4 == 0 {
-                        let c_idx = ((k / 4 + twinkle) as usize) % fairy_colors.len();
-                        let lit = ((k / 4 + twinkle) % 3) != 0;
-                        let ch = if (k / 4 + twinkle) % 5 == 0 {
+                        let kt = (k / 4).wrapping_add(twinkle);
+                        let c_idx = (kt as usize) % fairy_colors.len();
+                        let lit = (kt % 3) != 0;
+                        let ch = if kt % 5 == 0 {
                             '✦'
                         } else if lit {
                             '●'
@@ -1804,7 +1848,7 @@ fn draw_chalet_roof(
                 let sy = apex_y - 1 - si;
                 if sy >= 0 {
                     let drift = ((t * 1.9 + si as f64 * 1.3).sin() * 1.1).round() as i32;
-                    let ch = ['~', '∿', '·'][((twinkle + si) as usize) % 3];
+                    let ch = ['~', '∿', '·'][(twinkle.wrapping_add(si) as usize) % 3];
                     surf.set_glyph(chim_x + 1 + drift, sy, ch, Some(snow_mid), 2);
                 }
             }
@@ -1812,15 +1856,11 @@ fn draw_chalet_roof(
     } else if roof_h >= 2 && cab_w >= 44 {
         let ry_top = cab_y - 2;
         let ry_bot = cab_y - 1;
-        let star_l = if (twinkle & 1) == 0 { '✦' } else { '✧' };
-        let star_r = if (twinkle & 1) == 0 { '✧' } else { '✦' };
         if ry_top >= 0 {
-            let finial = format!("░/{star_l} ★ {star_r}\\░");
-            let finial_w = finial.chars().count() as i32;
             surf.draw_text(
-                center_x - finial_w / 2,
+                center_x - FINIAL_SM_W / 2,
                 ry_top,
-                &finial,
+                FINIAL_SM[tw_parity],
                 Some(crest_fg),
                 None,
                 1,
@@ -1830,7 +1870,7 @@ fn draw_chalet_roof(
             for x in (cab_x + 1)..(cab_x + cab_w - 1) {
                 let k = x - cab_x;
                 if k % 4 == 0 {
-                    let c_idx = ((k / 4 + twinkle) as usize) % fairy_colors.len();
+                    let c_idx = ((k / 4).wrapping_add(twinkle) as usize) % fairy_colors.len();
                     surf.set_glyph(x, ry_bot, '●', Some(fairy_colors[c_idx]), 1);
                 } else if k % 4 == 2 {
                     surf.set_glyph(x, ry_bot, '♣', Some(pine_hi), 0);
@@ -1843,7 +1883,7 @@ fn draw_chalet_roof(
         for x in (cab_x + 1)..(cab_x + cab_w - 1) {
             let k = x - cab_x;
             if k % 4 == 0 {
-                let c_idx = ((k / 4 + twinkle) as usize) % fairy_colors.len();
+                let c_idx = ((k / 4).wrapping_add(twinkle) as usize) % fairy_colors.len();
                 surf.set_glyph(x, cab_y - 1, '●', Some(fairy_colors[c_idx]), 1);
             } else if k % 4 == 2 {
                 surf.set_glyph(x, cab_y - 1, '♣', Some(pine_hi), 0);
@@ -1875,7 +1915,7 @@ fn draw_animated_present(
     let by = py + bob;
     let mid_x = px + pw / 2;
     let mid_y = by + ph / 2;
-    let glint = ((t * 3.5 + phase * 3.0) as i32) & 3;
+    let glint = ((wrap_t(t) * 3.5 + phase * 3.0) as i32) & 3;
 
     let bow_y = by - 1;
     if bow_y >= 0 {
@@ -1913,7 +1953,7 @@ fn draw_animated_present(
             } else if ry == mid_y {
                 surf.set_glyph(rx, ry, '═', Some(ribbon_fg), 1);
             } else {
-                let pat = if (rx + ry + glint) % 3 == 0 {
+                let pat = if rx.wrapping_add(ry).wrapping_add(glint) % 3 == 0 {
                     '▒'
                 } else {
                     '░'
@@ -1957,7 +1997,7 @@ fn draw_side_scenery(
     let cab_x1 = cab_x + cab_w - 1;
     let cab_y1 = cab_y + cab_h - 1;
     let glow_max = glow_lut.len() - 1;
-    let tw = (t * 3.0) as i32;
+    let tw = tick(t, 3.0);
 
     if cab_x >= 6 && cab_x1 + 6 < cols && cab_h >= 12 {
         let lan_y = cab_y + 3;
@@ -2049,9 +2089,10 @@ fn draw_side_scenery(
                         let (fg, attrs) = if ch == '★' {
                             (glow_lut[glow_max], 1)
                         } else if matches!(ch, 'o' | '*' | '•') {
-                            let f = fairy_colors
-                                [((c_i + r_i + tw + side_idx) as usize) % fairy_colors.len()];
-                            let a = if ((tw + c_i + side_idx) & 1) == 0 {
+                            let f = fairy_colors[((c_i + r_i + side_idx).wrapping_add(tw)
+                                as usize)
+                                % fairy_colors.len()];
+                            let a = if ((c_i + side_idx).wrapping_add(tw) & 1) == 0 {
                                 1
                             } else {
                                 0
@@ -2088,7 +2129,7 @@ fn draw_side_scenery(
             (cab_x1 - 13, cyan_fg, gold_fg, 3.1),
         ];
         for (mx, w_fg, r_fg, ph) in mini_specs {
-            let tw_b = ((t * 3.0 + ph * 2.0) as i32) & 3;
+            let tw_b = ((wrap_t(t) * 3.0 + ph * 2.0) as i32) & 3;
             let bow = if tw_b == 0 { '✦' } else { '⋈' };
             surf.set_glyph(mx + 1, py_bot, '╭', Some(r_fg), 1);
             surf.set_glyph(
@@ -2241,7 +2282,7 @@ impl Animation for AdventCalendar {
             }
         }
 
-        let snow_tick = (t * 2.5) as i32;
+        let snow_tick = tick(t, 2.5);
         for x in 0..cols {
             let in_cab_x = cab_x - 3 <= x && x <= cab_x1 + 3;
             if hash2d(x, 11, 7) < if in_cab_x { 0.72 } else { 0.56 } {
@@ -2258,7 +2299,11 @@ impl Animation for AdventCalendar {
                 continue;
             }
 
-            for y in 2..rows {
+            // Only rows within the head..head-trail window can be lit (L2); the
+            // exact `dist` test below still decides, so the result is unchanged.
+            let y_lo = 2.max((head_y - trail_len).floor() as i32);
+            let y_hi = rows.min(head_y.ceil() as i32 + 1);
+            for y in y_lo..y_hi {
                 if cab_x - 8 <= sx && sx <= cab_x1 + 8 && roof_top_y <= y && y <= cab_y1 + 1 {
                     continue;
                 }
@@ -2293,13 +2338,13 @@ impl Animation for AdventCalendar {
             let span_r = (cols - 1).min(cab_x1 + 15);
             let mid_x = cab_x as f64 + cab_w as f64 * 0.5;
             let half_w = ((span_r - span_l) as f64 * 0.52).max(1.0);
-            let t2 = (t * 2.0) as i32;
+            let t2 = tick(t, 2.0);
             for x in span_l..span_r {
                 let rel = ((x as f64 - mid_x) / half_w).abs();
                 if rel < 1.0 {
                     let crest_h = (rel * PI * 0.5).cos();
                     if hash2d(x, drift_y, 41) < crest_h * 0.92 {
-                        if crest_h > 0.72 && ((x + t2) % 11 == 0) {
+                        if crest_h > 0.72 && (x.wrapping_add(t2) % 11 == 0) {
                             surf.set_glyph(x, drift_y, '✧', Some(self.snow_head_fg), 1);
                         } else if crest_h > 0.55 {
                             surf.set_glyph(
@@ -2475,11 +2520,12 @@ impl Animation for AdventCalendar {
             }
         }
 
-        let plaque = format!("╡ ✦ {:02}/24 ✦ ╞", opened_count);
-        let plaque_w = plaque.chars().count() as i32;
-        if plaque_w + 6 <= cab_w {
-            let px = cab_x + (cab_w - plaque_w) / 2;
-            surf.draw_text(px, cab_y, &plaque, Some(self.sub_fg), None, 1);
+        if PLAQUE_W + 6 <= cab_w {
+            let px = cab_x + (cab_w - PLAQUE_W) / 2;
+            let fg = Some(self.sub_fg);
+            surf.draw_text(px, cab_y, PLAQUE_PRE, fg, None, 1);
+            surf.draw_text(px + 4, cab_y, DAY_LABELS[opened_count.min(24)], fg, None, 1);
+            surf.draw_text(px + 6, cab_y, PLAQUE_SUF, fg, None, 1);
         }
 
         if cab_w >= 44 {
@@ -2488,20 +2534,14 @@ impl Animation for AdventCalendar {
             let bar_len = (bar_w + 4) as i32;
             let bx = cab_x + (cab_w - bar_len) / 2;
             surf.draw_text(bx, cab_y1, "╡ ", Some(self.frame_hi), None, 1);
-            if filled > 0 {
-                let filled_str = "━".repeat(filled);
-                surf.draw_text(bx + 2, cab_y1, &filled_str, Some(self.crest_fg), None, 1);
-            }
-            if filled < bar_w {
-                let empty_str = "─".repeat(bar_w - filled);
-                surf.draw_text(
-                    bx + 2 + filled as i32,
-                    cab_y1,
-                    &empty_str,
-                    Some(self.wood_fg),
-                    None,
-                    2,
-                );
+            // Per-cell bar instead of str::repeat() (M11).
+            for i in 0..bar_w {
+                let x = bx + 2 + i as i32;
+                if i < filled {
+                    surf.set_glyph(x, cab_y1, '━', Some(self.crest_fg), 1);
+                } else {
+                    surf.set_glyph(x, cab_y1, '─', Some(self.wood_fg), 2);
+                }
             }
             surf.draw_text(
                 bx + 2 + bar_w as i32,
