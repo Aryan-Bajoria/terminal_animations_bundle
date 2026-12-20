@@ -1,8 +1,8 @@
 use std::f64::consts::PI;
 
 use anim_core::{
-    build_oklab_lut, ease_out_cubic, lerp_rgb, AirflowOpts, AnimError, Animation, AnimationMeta,
-    Rgb, Surface, ATTR_BOLD, ATTR_DIM, ATTR_NORMAL,
+    build_oklab_lut, ease_out_cubic, lerp_rgb, tick, AirflowOpts, AnimError, Animation,
+    AnimationMeta, Rgb, Surface, ATTR_BOLD, ATTR_DIM, ATTR_NORMAL,
 };
 
 use super::common::{draw_floor_line, draw_tinted_line, SeededRng};
@@ -416,7 +416,7 @@ impl LaserChase {
 
         let sprite: [&str; 4] = match (self.cat_state, self.cat_facing_right) {
             (CatState::Dash, true) => {
-                if ((t * 14.0) as i32) & 1 == 0 {
+                if tick(t, 14.0) & 1 == 0 {
                     [
                         "          /\\_/\\  ",
                         "   ╭──▓▓▓▓(◉.◉ )>",
@@ -433,7 +433,7 @@ impl LaserChase {
                 }
             }
             (CatState::Dash, false) => {
-                if ((t * 14.0) as i32) & 1 == 0 {
+                if tick(t, 14.0) & 1 == 0 {
                     [
                         "  /\\_/\\          ",
                         "<( ◉.◉)▓▓▓▓──╮   ",
@@ -605,9 +605,10 @@ impl Animation for LaserChase {
         };
         let dx = self.dot_x.round() as i32 - origin_x;
         let dy = self.dot_y.round() as i32 - 1;
+        let glint_tick = tick(t, 12.0);
         for step in 1..=6 {
             let frac = step as f64 / 7.0;
-            if ((t * 12.0) as i32 + step) % 4 == 0 {
+            if glint_tick.wrapping_add(step).rem_euclid(4) == 0 {
                 let bx = origin_x + (dx as f64 * frac) as i32;
                 let by = 1 + (dy as f64 * frac) as i32;
                 surf.set_glyph(bx, by, '·', Some(self.laser_lut[4]), ATTR_DIM);

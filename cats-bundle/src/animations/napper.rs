@@ -1,7 +1,7 @@
 use std::f64::consts::TAU;
 
 use anim_core::{
-    build_oklab_lut, hash2d, lerp_rgb, AirflowOpts, AnimError, Animation, AnimationMeta, Rgb,
+    build_oklab_lut, hash2d, lerp_rgb, tick, AirflowOpts, AnimError, Animation, AnimationMeta, Rgb,
     Surface, ATTR_BOLD, ATTR_DIM, ATTR_NORMAL,
 };
 
@@ -96,6 +96,12 @@ const ROW_KEYS_QWERTY_COMPACT: &str = "TAB Q  W  E  R  T  Y  U  I  O  P  BS ";
 const ROW_KEYS_HOME_COMPACT: &str = "CAP A  S  D  F  G  H  J  K  L  ENTER ";
 const ROW_KEYS_BOT_COMPACT: &str = "CTL ALT [     SPACE     ] ALT CTL";
 
+// L3: key rows are pure ASCII, so byte length == glyph count; computed at compile time
+// instead of `chars().count()` every frame.
+const _: () = assert!(ROW_KEYS_TOP_FULL.is_ascii() && ROW_KEYS_TOP_COMPACT.is_ascii());
+const KB_INNER_W_FULL: i32 = ROW_KEYS_TOP_FULL.len() as i32;
+const KB_INNER_W_COMPACT: i32 = ROW_KEYS_TOP_COMPACT.len() as i32;
+
 struct Napper {
     fur_lut: Vec<Rgb>,
     glow_lut: Vec<Rgb>,
@@ -148,7 +154,11 @@ impl Napper {
             None
         };
 
-        let inner_w = rows[0].chars().count() as i32;
+        let inner_w = if compact {
+            KB_INNER_W_COMPACT
+        } else {
+            KB_INNER_W_FULL
+        };
         let kb_w = inner_w + 4;
         let key_rows = if extra_num.is_some() { 5 } else { 4 };
         let kb_h = key_rows + 2;
@@ -406,13 +416,21 @@ impl Napper {
 
         // Subtle drifting dust motes in upper room air
         let mote_count = ((cols * surf.rows as i32) / 280).clamp(4, 14);
-        let tick = (t * 3.0) as i32;
+        // M3: overflow-safe ticks, combined with wrapping ops.
+        let mote_tick = tick(t, 3.0);
+        let drift = tick(t, 0.7);
         for m in 0..mote_count {
-            let mx = ((hash2d(m, 3, 19) * cols as f64 + t * 0.7) as i32).rem_euclid(cols);
+            let mx = ((hash2d(m, 3, 19) * cols as f64) as i32)
+                .wrapping_add(drift)
+                .rem_euclid(cols);
             let my = (hash2d(m, 11, 29) * (desk_y.max(4) as f64 * 0.6)) as i32;
             let glow = 0.5 + 0.5 * (t * 1.5 + m as f64 * 1.7).sin();
             if glow > 0.45 && surf.get(mx, my).is_some_and(|c| c.glyph == ' ') {
-                let ch = if (tick + m) % 5 == 0 { '·' } else { '.' };
+                let ch = if mote_tick.wrapping_add(m).rem_euclid(5) == 0 {
+                    '·'
+                } else {
+                    '.'
+                };
                 surf.set_glyph(mx, my, ch, Some(self.spec.desk_fg), ATTR_DIM);
             }
         }
@@ -430,9 +448,9 @@ impl Animation for Napper {
 
         let compact = cols < 64 || rows < 16;
         let kb_inner_w = if compact {
-            ROW_KEYS_TOP_COMPACT.chars().count() as i32
+            KB_INNER_W_COMPACT
         } else {
-            ROW_KEYS_TOP_FULL.chars().count() as i32
+            KB_INNER_W_FULL
         };
         let kb_w = kb_inner_w + 4;
         let kb_rows = if !compact && rows >= 20 { 7 } else { 6 };

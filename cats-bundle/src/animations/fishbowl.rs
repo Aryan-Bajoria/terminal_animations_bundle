@@ -1,7 +1,7 @@
 use std::f64::consts::TAU;
 
 use anim_core::{
-    build_oklab_lut, hash2d, lerp_rgb, AirflowOpts, AnimError, Animation, AnimationMeta, Rgb,
+    build_oklab_lut, hash2d, lerp_rgb, tick, AirflowOpts, AnimError, Animation, AnimationMeta, Rgb,
     Surface, ATTR_BOLD, ATTR_DIM, ATTR_NORMAL,
 };
 
@@ -120,8 +120,7 @@ impl FishbowlWatch {
 
         // Curved glass walls & interior water / gravel / plants
         let bowl_mid_y = top_y as f64 + bowl_h as f64 * 0.52;
-        let mut wall_spans: Vec<(i32, i32)> = Vec::new();
-        let _ = &mut wall_spans; // unused; compute analytically per row for zero allocation!
+        let shimmer_seed = tick(t, 2.0);
 
         for row in 1..bowl_h {
             let y = top_y + row;
@@ -186,7 +185,7 @@ impl FishbowlWatch {
                 } else if y > water_y {
                     // Sparse water shimmer specks inside bowl
                     for x in (lx + 3)..(rx - 1) {
-                        if hash2d(x, y, (t * 2.0) as i32) > 0.94 {
+                        if hash2d(x, y, shimmer_seed) > 0.94 {
                             surf.set_glyph(x, y, '·', Some(glass_dim), ATTR_DIM);
                         }
                     }
@@ -426,7 +425,8 @@ impl Animation for FishbowlWatch {
 
         // Subtle ambient room light motes
         for i in 0..5 {
-            let mx = ((i * 23 + 7) % cols.max(1)).clamp(0, cols - 1);
+            // cols >= 1 (guarded above), so the modulo is already in 0..cols.
+            let mx = (i * 23 + 7) % cols;
             let my = 1 + (i * 5) % (table_y - bowl_h - 1).max(2);
             if (t * 1.4 + i as f64).sin() > 0.55 && surf.get(mx, my).is_some_and(|c| c.glyph == ' ')
             {

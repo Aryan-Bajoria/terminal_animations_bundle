@@ -1,8 +1,7 @@
 use anim_core::{
-    build_oklab_lut, hash2d, value_noise2d, AirflowOpts, AnimError, Animation, AnimationMeta, Rgb,
-    Surface, ATTR_BOLD, ATTR_DIM, ATTR_NORMAL,
+    build_oklab_lut, hash2d, tick, value_noise2d, AirflowOpts, AnimError, Animation, AnimationMeta,
+    Rgb, Surface, ATTR_BOLD, ATTR_DIM, ATTR_NORMAL, TICK_PERIOD,
 };
-use std::f64::consts::TAU;
 
 pub const META: AnimationMeta = AnimationMeta {
     slug: "pizza",
@@ -177,6 +176,13 @@ impl PizzaAnim {
 
 impl Animation for PizzaAnim {
     fn render(&mut self, surf: &mut Surface, t: f64, _dt: f64) {
+        // M2/M3: noise inputs use a wrapped time so `t * k` never nears i32 range.
+        let tn = if t.is_finite() {
+            t.rem_euclid(TICK_PERIOD)
+        } else {
+            0.0
+        };
+        let ember_tick = tick(t, 9.0);
         // Strictly transparent background (bg: None on every cell)
         surf.clear_back(None);
         let cols_u = surf.cols;
@@ -216,8 +222,8 @@ impl Animation for PizzaAnim {
                     // Inside dome cavity: roaring fg-only flames rising from back & sides
                     let dome_h = (1.0 - dy / layout.inner_ry as f64).clamp(0.0, 1.0);
                     let side_bias = (dx.abs() / layout.inner_rx as f64).powf(1.4);
-                    let n1 = value_noise2d(x as f64 * 0.24, y as f64 * 0.34 - t * 5.2, 307);
-                    let n2 = value_noise2d(x as f64 * 0.48 + 4.0, y as f64 * 0.62 - t * 8.4, 389);
+                    let n1 = value_noise2d(x as f64 * 0.24, y as f64 * 0.34 - tn * 5.2, 307);
+                    let n2 = value_noise2d(x as f64 * 0.48 + 4.0, y as f64 * 0.62 - tn * 8.4, 389);
                     let flame = (n1 * 0.65 + n2 * 0.35)
                         * (0.45 + 0.55 * dome_h)
                         * (0.72 + 0.36 * side_bias);
@@ -237,7 +243,7 @@ impl Animation for PizzaAnim {
                             ('~', ATTR_DIM)
                         };
                         surf.set_glyph(x, y, ch, Some(fg), attr);
-                    } else if hash2d(x, y + (t * 9.0) as i32, 419) > 0.965 {
+                    } else if hash2d(x, y.wrapping_add(ember_tick), 419) > 0.965 {
                         // Rising glowing ember sparks in upper arch
                         surf.set_glyph(x, y, '·', Some(self.fire_lut[f_max]), ATTR_BOLD);
                     }
@@ -336,6 +342,15 @@ impl Animation for PizzaAnim {
         let rx_f = layout.pizza_rx as f64;
         let ry_f = layout.pizza_ry as f64;
 
+        // L1: topping centres depend only on theta, so compute them once per frame
+        // instead of 6 cos/sin pairs per pizza cell.
+        let mut toppings = [(0.0_f64, 0.0_f64); 6];
+        for (slot, (idx, &base_a)) in toppings.iter_mut().zip(TOPPING_ANGLES.iter().enumerate()) {
+            let tr = if idx % 2 == 0 { 0.44 } else { 0.30 };
+            let ta = base_a + theta;
+            *slot = (tr * ta.cos(), tr * ta.sin());
+        }
+
         for dy in -layout.pizza_ry..=layout.pizza_ry {
             for dx in -layout.pizza_rx..=layout.pizza_rx {
                 let px = dx as f64 / rx_f;
@@ -364,11 +379,7 @@ impl Animation for PizzaAnim {
                     // Check rotating pepperoni & basil toppings in polar pizza-space
                     let mut is_pep = false;
                     let mut is_basil = false;
-                    for (idx, &base_a) in TOPPING_ANGLES.iter().enumerate() {
-                        let tr = if idx % 2 == 0 { 0.44 } else { 0.30 };
-                        let ta = base_a + theta;
-                        let tx = tr * ta.cos();
-                        let ty = tr * ta.sin();
+                    for (idx, &(tx, ty)) in toppings.iter().enumerate() {
                         let dist = ((px - tx).powi(2) + (py - ty).powi(2)).sqrt();
                         if idx % 2 == 0 && dist < 0.19 {
                             is_pep = true;
@@ -387,7 +398,7 @@ impl Animation for PizzaAnim {
                         // Slice cut lines & bubbling melted cheese / sauce
                         let slice_line = (ang * 3.0).sin().abs() < 0.08 && r > 0.12;
                         let bubble = value_noise2d(
-                            (r * ang.cos()) * 4.0 + t * 0.5,
+                            (r * ang.cos()) * 4.0 + tn * 0.5,
                             (r * ang.sin()) * 4.0,
                             613,
                         );
@@ -404,7 +415,6 @@ impl Animation for PizzaAnim {
                 }
             }
         }
-        let _ = TAU;
     }
 }
 

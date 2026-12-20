@@ -221,9 +221,10 @@ impl BoxAmbush {
                     let ch = if x == bx + box_w / 2 { '╪' } else { '═' };
                     surf.set_glyph(x, y, ch, Some(self.spec.tape_fg), ATTR_BOLD);
                 } else if dy == box_h - 2 && x >= right_x - 7 && x <= right_x - 2 {
-                    let label = "[:::]";
+                    // L3: fixed char array instead of `chars().nth()` per cell.
+                    const LABEL: [char; 5] = ['[', ':', ':', ':', ']'];
                     let idx = (x - (right_x - 7)) as usize;
-                    let ch = label.chars().nth(idx).unwrap_or(' ');
+                    let ch = LABEL.get(idx).copied().unwrap_or(' ');
                     surf.set_glyph(x, y, ch, Some(self.spec.tape_fg), ATTR_DIM);
                 } else {
                     let tex = if ((x + dy) & 3) == 0 { '░' } else { ' ' };
@@ -322,14 +323,12 @@ impl BoxAmbush {
                 ]
             };
 
-            let start_row = 4 - rows_visible.clamp(1, 4);
             let cat_x = box_cx - 7;
             for (idx, line) in sprite.iter().enumerate() {
                 if (idx as i32) >= rows_visible {
                     break;
                 }
                 let y = rim_y - rows_visible + idx as i32;
-                let _ = start_row;
                 draw_tinted_line(surf, cat_x, y, line, |ch, _| {
                     if ch == '◉' {
                         return ('◉', self.spec.eye_fg, ATTR_BOLD);
@@ -427,7 +426,8 @@ impl Animation for BoxAmbush {
 
         // Quiet ambient wall starlight / dust specks
         for s in 0..6 {
-            let sx = ((s * 17 + 5) % cols.max(1)).clamp(0, cols - 1);
+            // cols >= 1 (guarded above), so the modulo is already in 0..cols.
+            let sx = (s * 17 + 5) % cols;
             let sy = 1 + (s * 3) % (rim_y - 2).max(2);
             let twinkle = (t * 1.8 + s as f64 * 1.1).sin();
             if twinkle > 0.65 && surf.get(sx, sy).is_some_and(|c| c.glyph == ' ') {
