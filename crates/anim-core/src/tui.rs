@@ -207,16 +207,14 @@ pub const SPEED_MIN: f64 = 0.25;
 pub const SPEED_MAX: f64 = 2.5;
 pub const SPEED_STEP: f64 = 0.25;
 pub const SPEED_LEVELS: usize = 10;
-pub const SPEED_BAR_WIDTH: usize = 20;
+pub const SPEED_BAR_WIDTH: usize = 30;
 
-fn speed_bar(level: usize) -> (String, &'static str, String) {
-    let filled =
-        (level.clamp(1, SPEED_LEVELS) * (SPEED_BAR_WIDTH / SPEED_LEVELS)).clamp(1, SPEED_BAR_WIDTH);
-    (
-        "━".repeat(filled - 1),
-        "●",
-        "─".repeat(SPEED_BAR_WIDTH - filled),
-    )
+fn speed_bar(level: usize, width: usize) -> (String, &'static str, String) {
+    let w = width.max(1);
+    let filled = (level.clamp(1, SPEED_LEVELS) * w + SPEED_LEVELS / 2)
+        .div_euclid(SPEED_LEVELS)
+        .clamp(1, w);
+    ("━".repeat(filled - 1), "●", "─".repeat(w - filled))
 }
 
 impl<'a> StudioState<'a> {
@@ -511,11 +509,11 @@ impl<'a> StudioState<'a> {
                     let slug = self.entries.get(entry_idx).map_or("", |m| m.slug);
                     let pal = self.palette_name(entry_idx);
                     let lvl = self.speed_level();
-                    let (bar_on, bar_knob, bar_off) = speed_bar(lvl);
-                    let prefix = format!(" {} · {} · ", slug, pal);
-                    let speed_lbl = format!(" {:.2}× ({}/{})", self.speed, lvl, SPEED_LEVELS);
+                    let (bar_on, bar_knob, bar_off) = speed_bar(lvl, SPEED_BAR_WIDTH);
+                    let prefix = format!("  {} · {} ·  ", slug, pal);
+                    let speed_lbl = format!("  {:.2}×", self.speed);
                     let suffix = format!(
-                        " · {:.0}fps {} · [Esc/q] studio · [i] hud ",
+                        "  · {:.0}fps {} · [Esc/q] studio · [i] hud  ",
                         self.fps_estimate,
                         if self.paused { "PAUSED" } else { "LIVE" }
                     );
@@ -523,9 +521,10 @@ impl<'a> StudioState<'a> {
                         + SPEED_BAR_WIDTH
                         + speed_lbl.chars().count()
                         + suffix.chars().count();
-                    let w = (hud_len as u16).saturating_add(2).min(area.width);
+                    let w = (hud_len as u16).min(area.width);
+                    let right_pad = if area.width > w + 1 { 1 } else { 0 };
                     if w > 8 && area.height > 2 {
-                        let hud_rect = Rect::new(area.x + area.width - w, area.y, w, 1);
+                        let hud_rect = Rect::new(area.x + area.width - w - right_pad, area.y, w, 1);
                         let cyan_bold = Style::default()
                             .fg(Color::Cyan)
                             .bg(Color::Reset)
@@ -892,10 +891,20 @@ impl<'a> StudioState<'a> {
             ));
         let info_inner = info_block.inner(chunks[2]);
         frame.render_widget(info_block, chunks[2]);
+        let pad_x = if info_inner.width > 4 { 1 } else { 0 };
+        let info_padded = Rect::new(
+            info_inner.x + pad_x,
+            info_inner.y,
+            info_inner.width.saturating_sub(pad_x * 2),
+            info_inner.height,
+        );
 
         if let Some(entry) = self.selected_entry_idx().and_then(|i| self.entries.get(i)) {
             let lvl = self.speed_level();
-            let (bar_on, bar_knob, bar_off) = speed_bar(lvl);
+            let bar_w = (info_padded.width as usize)
+                .saturating_sub(2)
+                .clamp(10, SPEED_BAR_WIDTH);
+            let (bar_on, bar_knob, bar_off) = speed_bar(lvl, bar_w);
             let white_bold = Style::default()
                 .fg(Color::White)
                 .add_modifier(Modifier::BOLD);
@@ -916,12 +925,9 @@ impl<'a> StudioState<'a> {
                 Line::from(vec![
                     Span::styled("Speed: ", Style::default().fg(Color::DarkGray)),
                     Span::styled(format!("{:.2}×", self.speed), white_bold),
-                    Span::styled(
-                        format!(" ({}/{})", lvl, SPEED_LEVELS),
-                        Style::default().fg(Color::Gray),
-                    ),
                 ]),
                 Line::from(vec![
+                    Span::raw(" "),
                     Span::styled(bar_on, white_bold),
                     Span::styled(bar_knob, white_bold),
                     Span::styled(bar_off, Style::default().fg(Color::DarkGray)),
@@ -935,12 +941,15 @@ impl<'a> StudioState<'a> {
                     Style::default().fg(Color::Cyan),
                 )),
             ];
-            frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), info_inner);
+            frame.render_widget(
+                Paragraph::new(lines).wrap(Wrap { trim: false }),
+                info_padded,
+            );
         } else {
             frame.render_widget(
                 Paragraph::new("No animations match filter.")
                     .style(Style::default().fg(Color::Red)),
-                info_inner,
+                info_padded,
             );
         }
     }
@@ -1780,12 +1789,13 @@ mod tests {
 
         let picker = render_to_string(&mut state, 120, 30);
         assert!(
-            picker.contains("━━━━━━━●────────────"),
+            picker.contains("━━━━━━━━━━━●──────────────────"),
             "missing speed bar in picker"
         );
+        assert!(picker.contains("1.00×"), "missing speed label in picker");
         assert!(
-            picker.contains("1.00× (4/10)"),
-            "missing speed level in picker"
+            !picker.contains("(4/10)"),
+            "unexpected x/10 suffix in picker"
         );
 
         state.adjust_speed(10);
@@ -1795,12 +1805,16 @@ mod tests {
         state.mode = StudioMode::Fullscreen;
         let fs = render_to_string(&mut state, 120, 30);
         assert!(
-            fs.contains("━━━━━━━━━━━━━━━━━━━●"),
+            fs.contains("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━●"),
             "missing max speed bar in fullscreen"
         );
         assert!(
-            fs.contains("2.50× (10/10)"),
-            "missing max speed level in fullscreen"
+            fs.contains("2.50×"),
+            "missing max speed label in fullscreen"
+        );
+        assert!(
+            !fs.contains("(10/10)"),
+            "unexpected x/10 suffix in fullscreen"
         );
 
         state.adjust_speed(-20);
