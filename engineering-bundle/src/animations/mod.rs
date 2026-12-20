@@ -1,3 +1,10 @@
+/// `format!` replacement that formats into a stack [`StackStr`] (no heap allocation).
+macro_rules! sfmt {
+    ($($arg:tt)*) => {
+        $crate::animations::StackStr::<128>::fmt(format_args!($($arg)*))
+    };
+}
+
 pub mod gear_train;
 pub mod oscilloscope;
 pub mod pcb_traces;
@@ -67,6 +74,21 @@ impl<const N: usize> std::fmt::Write for StackStr<N> {
     }
 }
 
+impl<const N: usize> std::fmt::Display for StackStr<N> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // `pad` honours width/alignment (counted in chars), like `str`'s Display.
+        f.pad(self.as_str())
+    }
+}
+
+/// Longest prefix of `s` with at most `max_chars` chars, without allocating.
+pub(crate) fn take_chars(s: &str, max_chars: usize) -> &str {
+    match s.char_indices().nth(max_chars) {
+        Some((i, _)) => &s[..i],
+        None => s,
+    }
+}
+
 impl<const N: usize> std::ops::Deref for StackStr<N> {
     type Target = str;
     fn deref(&self) -> &str {
@@ -118,6 +140,11 @@ mod tests {
         let _ = write!(s, "{:02}", 7);
         assert_eq!(&*s, "07");
         assert_eq!(StackStr::<8>::fmt(format_args!("x{}", 1)).char_len(), 2);
+        let r = StackStr::<16>::fmt(format_args!("1:2→3"));
+        assert_eq!(sfmt!("[{r:<7}]").as_str(), "[1:2→3  ]");
+        assert_eq!(take_chars("a→bc", 2), "a→");
+        assert_eq!(take_chars("ab", 9), "ab");
+        assert_eq!(take_chars("ab", 0), "");
     }
 
     fn check_surface(slug: &str, s: &Surface) {

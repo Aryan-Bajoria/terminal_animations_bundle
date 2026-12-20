@@ -4,6 +4,10 @@ use anim_core::{
     braille_char, build_oklab_lut, ease_in_out_cubic, lerp_rgb, AirflowOpts, AnimError, Animation,
     AnimationMeta, BoxStyle, Rgb, Surface, BRAILLE_BIT,
 };
+use anim_core::math::tick;
+use std::fmt::Write;
+
+use super::{take_chars, StackStr};
 
 pub const META: AnimationMeta = AnimationMeta {
     slug: "scope",
@@ -103,6 +107,8 @@ struct ScopeLayout {
     wave_mask: Vec<u8>,
     wave_energy: Vec<f64>,
     wave_touched: Vec<usize>,
+    /// Panel separator rule, built once per layout instead of every frame (M11).
+    sep_line: String,
 }
 
 impl ScopeLayout {
@@ -225,13 +231,17 @@ impl ScopeLayout {
             wave_h,
             scope_mask: vec![0; scope_len],
             scope_energy: vec![0.0; scope_len],
-            scope_touched: Vec::new(),
+            scope_touched: Vec::with_capacity(scope_len),
             wave_mask: vec![0; wave_len],
             wave_energy: vec![0.0; wave_len],
-            wave_touched: Vec::new(),
+            wave_touched: Vec::with_capacity(wave_len),
+            sep_line: "─".repeat(panel_inner_w.max(0) as usize),
         }
     }
 }
+
+/// Upper bound on interpolation steps for one braille segment (L7).
+const MAX_SEGMENT_STEPS: i32 = 4096;
 
 #[allow(clippy::too_many_arguments)]
 fn plot_braille_segment(
@@ -248,7 +258,9 @@ fn plot_braille_segment(
 ) {
     let dx = x1 - x0;
     let dy = y1 - y0;
-    let steps = dx.abs().max(dy.abs()).min(18);
+    // One step per sub-pixel so long segments stay continuous at large sizes (L7);
+    // the cap only bounds pathological inputs.
+    let steps = dx.abs().max(dy.abs()).min(MAX_SEGMENT_STEPS);
     if steps <= 0 {
         let cx = x1 >> 1;
         let cy = y1 >> 2;
@@ -283,10 +295,6 @@ fn plot_braille_segment(
             }
         }
     }
-}
-
-fn take_chars(s: &str, max_chars: usize) -> String {
-    s.chars().take(max_chars).collect()
 }
 
 struct OscilloscopeAnim {
@@ -498,7 +506,7 @@ impl Animation for OscilloscopeAnim {
                 0,
             );
         }
-        let trig_pulse = (((t * 3.2) as i32) & 1) == 0;
+        let trig_pulse = (tick(t, 3.2) & 1) == 0;
         let trig_badge = if trig_pulse {
             " ● TRIG AUTO "
         } else {
@@ -521,7 +529,7 @@ impl Animation for OscilloscopeAnim {
         }
 
         if cfg.bw >= 44 && cfg.bh >= 12 {
-            let footer = format!(" {} · 2x4 BRAILLE ", self.phosphor_code);
+            let footer = sfmt!(" {} · 2x4 BRAILLE ", self.phosphor_code);
             surf.draw_text(
                 cfg.bx + 2,
                 cfg.by + cfg.bh - 1,
@@ -638,9 +646,9 @@ impl Animation for OscilloscopeAnim {
         // 4. Side Telemetry Panel / Bottom CH1-CH2 Trace Strip
         let deg = (delta.to_degrees()).rem_euclid(360.0);
         let ratio_str = if morph < 0.05 {
-            format!("{a0}:{b0}")
+            sfmt!("{a0}:{b0}")
         } else {
-            format!("{a0}:{b0}→{a1}:{b1}")
+            sfmt!("{a0}:{b0}→{a1}:{b1}")
         };
 
         match cfg.mode {
@@ -663,32 +671,25 @@ impl Animation for OscilloscopeAnim {
                 } else {
                     0
                 };
-                let bar: String = (0..5)
-                    .map(|k| if k == bar_pos { '●' } else { '─' })
-                    .collect();
-                let sep_line: String = "─".repeat(pw_u);
+                let mut bar = StackStr::<16>::new();
+                for k in 0..5 {
+                    let _ = bar.write_char(if k == bar_pos { '●' } else { '─' });
+                }
+                let sep_line = std::mem::take(&mut cfg.sep_line);
 
                 if cfg.ih >= 26 {
                     surf.draw_text(
                         px0,
                         cfg.iy0,
-                        &take_chars("HARMONIC X-Y ANALYZER", pw_u),
+                        take_chars("HARMONIC X-Y ANALYZER", pw_u),
                         Some(self.label_fg),
                         None,
                         1,
                     );
-                    let r_pad = {
-                        let c_len = ratio_str.chars().count();
-                        if c_len < 7 {
-                            format!("{ratio_str}{}", " ".repeat(7 - c_len))
-                        } else {
-                            ratio_str.clone()
-                        }
-                    };
                     surf.draw_text(
                         px0,
                         cfg.iy0 + 1,
-                        &take_chars(&format!("RATIO {r_pad} {bar}"), pw_u),
+                        take_chars(&sfmt!("RATIO {ratio_str:<7} {bar}"), pw_u),
                         Some(if morph > 0.02 {
                             self.head_fg
                         } else {
@@ -700,7 +701,7 @@ impl Animation for OscilloscopeAnim {
                     surf.draw_text(
                         px0,
                         cfg.iy0 + 2,
-                        &take_chars(&format!("Δφ {deg:5.1}°  ω {a:.2}:{b:.2}"), pw_u),
+                        take_chars(&sfmt!("Δφ {deg:5.1}°  ω {a:.2}:{b:.2}"), pw_u),
                         Some(self.dim_text_fg),
                         None,
                         0,
@@ -711,7 +712,7 @@ impl Animation for OscilloscopeAnim {
                     surf.draw_text(
                         px0,
                         ch1_y,
-                        &take_chars(&format!("CH1 X(t)  1V  {a:4.2}kHz"), pw_u),
+                        take_chars(&sfmt!("CH1 X(t)  1V  {a:4.2}kHz"), pw_u),
                         Some(self.label_fg),
                         None,
                         0,
@@ -738,7 +739,7 @@ impl Animation for OscilloscopeAnim {
                     surf.draw_text(
                         px0,
                         ch2_y,
-                        &take_chars(&format!("CH2 Y(t)  1V  {b:4.2}kHz"), pw_u),
+                        take_chars(&sfmt!("CH2 Y(t)  1V  {b:4.2}kHz"), pw_u),
                         Some(self.ch2_lut[self.ch2_lut.len() - 4]),
                         None,
                         0,
@@ -779,7 +780,7 @@ impl Animation for OscilloscopeAnim {
                         surf.draw_text(
                             px0,
                             cur_y,
-                            &take_chars(&format!("FFT SPECTRUM  PK {peak_db:+4.1}dB"), pw_u),
+                            take_chars(&sfmt!("FFT SPECTRUM  PK {peak_db:+4.1}dB"), pw_u),
                             Some(self.label_fg),
                             None,
                             1,
@@ -832,7 +833,7 @@ impl Animation for OscilloscopeAnim {
                         surf.draw_text(
                             px0,
                             cur_y,
-                            &take_chars("1k   2k   3k   4k   5k   6k", pw_u),
+                            take_chars("1k   2k   3k   4k   5k   6k", pw_u),
                             Some(self.grat_fg),
                             None,
                             2,
@@ -848,7 +849,7 @@ impl Animation for OscilloscopeAnim {
                         surf.draw_text(
                             px0,
                             cur_y,
-                            &take_chars("SIGNAL TELEMETRY", pw_u),
+                            take_chars("SIGNAL TELEMETRY", pw_u),
                             Some(self.label_fg),
                             None,
                             1,
@@ -857,7 +858,7 @@ impl Animation for OscilloscopeAnim {
                         surf.draw_text(
                             px0,
                             cur_y,
-                            &take_chars(&format!("X:{x_inst:+5.2}V   Y:{y_inst:+5.2}V"), pw_u),
+                            take_chars(&sfmt!("X:{x_inst:+5.2}V   Y:{y_inst:+5.2}V"), pw_u),
                             Some(self.head_fg),
                             None,
                             0,
@@ -866,7 +867,7 @@ impl Animation for OscilloscopeAnim {
                         surf.draw_text(
                             px0,
                             cur_y,
-                            &take_chars(&format!("Vpp:2.00V  |v|:{vel_mag:4.2}"), pw_u),
+                            take_chars(&sfmt!("Vpp:2.00V  |v|:{vel_mag:4.2}"), pw_u),
                             Some(self.dim_text_fg),
                             None,
                             0,
@@ -884,7 +885,7 @@ impl Animation for OscilloscopeAnim {
                             surf.draw_text(
                                 px0,
                                 cur_y,
-                                &format!("{m_lbl} ["),
+                                &sfmt!("{m_lbl} ["),
                                 Some(self.dim_text_fg),
                                 None,
                                 2,
@@ -913,7 +914,7 @@ impl Animation for OscilloscopeAnim {
                         surf.draw_text(
                             px0,
                             cur_y,
-                            &take_chars("PHASOR · COHERENCE", pw_u),
+                            take_chars("PHASOR · COHERENCE", pw_u),
                             Some(self.label_fg),
                             None,
                             1,
@@ -926,8 +927,8 @@ impl Animation for OscilloscopeAnim {
                         surf.draw_text(
                             px0,
                             cur_y,
-                            &take_chars(
-                                &format!(
+                            take_chars(
+                                &sfmt!(
                                     "VEC({})  cos:{cos_d:+.2} sin:{sin_d:+.2}",
                                     PH_ARROWS[p_ang]
                                 ),
@@ -941,7 +942,7 @@ impl Animation for OscilloscopeAnim {
                         surf.draw_text(
                             px0,
                             cur_y,
-                            &take_chars(&format!("LOBES:{a0}x{b0}  Q:{q_val:.2}  τ:275ms"), pw_u),
+                            take_chars(&sfmt!("LOBES:{a0}x{b0}  Q:{q_val:.2}  τ:275ms"), pw_u),
                             Some(self.dim_text_fg),
                             None,
                             2,
@@ -963,8 +964,8 @@ impl Animation for OscilloscopeAnim {
                         surf.draw_text(
                             px0,
                             cur_y,
-                            &take_chars(
-                                &format!("({d_gain})GAIN  ({d_phase})PHASE  ({d_decay})DEC"),
+                            take_chars(
+                                &sfmt!("({d_gain})GAIN  ({d_phase})PHASE  ({d_decay})DEC"),
                                 pw_u,
                             ),
                             Some(self.label_fg),
@@ -980,7 +981,7 @@ impl Animation for OscilloscopeAnim {
                         };
                         let s2 = if !pll_on { "● MORPH" } else { "● PERSIST" };
                         let status_line =
-                            format!("{s1}{}", take_chars(s2, pw_u.saturating_sub(12)));
+                            sfmt!("{s1}{}", take_chars(s2, pw_u.saturating_sub(12)));
                         surf.draw_text(
                             px0,
                             cur_y,
@@ -998,9 +999,9 @@ impl Animation for OscilloscopeAnim {
                             let mut qx = px0;
                             for (ri, &(ra, rb)) in RATIOS.iter().enumerate() {
                                 let tag = if ri == idx0 {
-                                    format!("[{ra}:{rb}]")
+                                    sfmt!("[{ra}:{rb}]")
                                 } else {
-                                    format!("{ra}:{rb}")
+                                    sfmt!("{ra}:{rb}")
                                 };
                                 let tag_len = tag.chars().count() as i32;
                                 if qx + tag_len <= px0 + pw {
@@ -1028,7 +1029,7 @@ impl Animation for OscilloscopeAnim {
                     surf.draw_text(
                         px0,
                         foot_y,
-                        &take_chars("TRIG: CH2 ↑   SLOPE +", pw_u),
+                        take_chars("TRIG: CH2 ↑   SLOPE +", pw_u),
                         Some(self.dim_text_fg),
                         None,
                         2,
@@ -1036,7 +1037,7 @@ impl Animation for OscilloscopeAnim {
                     surf.draw_text(
                         px0,
                         foot_y + 1,
-                        &take_chars("TB: 2.0ms/div  DC CPL", pw_u),
+                        take_chars("TB: 2.0ms/div  DC CPL", pw_u),
                         Some(self.dim_text_fg),
                         None,
                         2,
@@ -1044,24 +1045,16 @@ impl Animation for OscilloscopeAnim {
                     surf.draw_text(
                         px0,
                         foot_y + 2,
-                        &take_chars(&format!("CUR: {a0}:{b0}  NEXT: {a1}:{b1}"), pw_u),
+                        take_chars(&sfmt!("CUR: {a0}:{b0}  NEXT: {a1}:{b1}"), pw_u),
                         Some(self.label_fg),
                         None,
                         2,
                     );
                 } else {
-                    let r_pad = {
-                        let c_len = ratio_str.chars().count();
-                        if c_len < 7 {
-                            format!("{ratio_str}{}", " ".repeat(7 - c_len))
-                        } else {
-                            ratio_str.clone()
-                        }
-                    };
                     surf.draw_text(
                         px0,
                         cfg.iy0,
-                        &take_chars(&format!("RATIO {r_pad} Δφ {deg:5.1}°"), pw_u),
+                        take_chars(&sfmt!("RATIO {ratio_str:<7} Δφ {deg:5.1}°"), pw_u),
                         Some(self.label_fg),
                         None,
                         1,
@@ -1072,7 +1065,7 @@ impl Animation for OscilloscopeAnim {
                     surf.draw_text(
                         px0,
                         ch1_y,
-                        &take_chars(&format!("CH1 X(t) {a:4.2}kHz"), pw_u),
+                        take_chars(&sfmt!("CH1 X(t) {a:4.2}kHz"), pw_u),
                         Some(self.label_fg),
                         None,
                         0,
@@ -1099,7 +1092,7 @@ impl Animation for OscilloscopeAnim {
                     surf.draw_text(
                         px0,
                         ch2_y,
-                        &take_chars(&format!("CH2 Y(t) {b:4.2}kHz"), pw_u),
+                        take_chars(&sfmt!("CH2 Y(t) {b:4.2}kHz"), pw_u),
                         Some(self.ch2_lut[self.ch2_lut.len() - 4]),
                         None,
                         0,
@@ -1129,7 +1122,7 @@ impl Animation for OscilloscopeAnim {
                     surf.draw_text(
                         px0,
                         foot_y,
-                        &take_chars(&format!("TRIG CH2↑  {bar}  {a1}:{b1}"), pw_u),
+                        take_chars(&sfmt!("TRIG CH2↑  {bar}  {a1}:{b1}"), pw_u),
                         Some(self.dim_text_fg),
                         None,
                         2,
@@ -1138,13 +1131,14 @@ impl Animation for OscilloscopeAnim {
                         surf.draw_text(
                             px0,
                             foot_y + 1,
-                            &take_chars("TB 2.0ms  CH1/2 1V", pw_u),
+                            take_chars("TB 2.0ms  CH1/2 1V", pw_u),
                             Some(self.dim_text_fg),
                             None,
                             2,
                         );
                     }
                 }
+                cfg.sep_line = sep_line;
             }
             LayoutMode::Stacked => {
                 let px0 = cfg.panel_x;
@@ -1154,8 +1148,8 @@ impl Animation for OscilloscopeAnim {
                 surf.draw_text(
                     px0,
                     strip_y - 1,
-                    &take_chars(
-                        &format!("RATIO {ratio_str} · Δφ {deg:5.1}° · TRIG CH2↑"),
+                    take_chars(
+                        &sfmt!("RATIO {ratio_str} · Δφ {deg:5.1}° · TRIG CH2↑"),
                         pw_u,
                     ),
                     Some(self.label_fg),
@@ -1213,7 +1207,7 @@ impl Animation for OscilloscopeAnim {
                 surf.draw_text(
                     px0,
                     cfg.iy0 + cfg.ih - 1,
-                    &take_chars(&format!("XY {ratio_str}  φ {deg:4.0}°"), pw_u),
+                    take_chars(&sfmt!("XY {ratio_str}  φ {deg:4.0}°"), pw_u),
                     Some(self.label_fg),
                     None,
                     1,
