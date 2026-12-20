@@ -1759,3 +1759,29 @@ pub fn build(palette: &str, _opts: &AirflowOpts) -> Result<Box<dyn Animation>, A
         forces: TrussForces::default(),
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn small_rows_fallback_never_inverts_or_collapses() {
+        for cols in [1usize, 10, 40, 80, 120] {
+            for rows in 2..=12usize {
+                let lc = build_layout(cols, rows);
+                assert!(
+                    lc.top_y < lc.deck_y,
+                    "inverted/collapsed truss at {cols}x{rows}: top_y={} deck_y={}",
+                    lc.top_y,
+                    lc.deck_y
+                );
+                assert!(
+                    lc.deck_y < rows as i32,
+                    "deck out of bounds at {cols}x{rows}: deck_y={}",
+                    lc.deck_y
+                );
+                assert!(lc.truss_h >= 1);
+            }
+        }
+    }
+}
