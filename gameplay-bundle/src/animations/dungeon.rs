@@ -160,12 +160,13 @@ struct DungeonAnim {
 
     grid: Vec<Tile>,
     wall_glyphs: Vec<char>,
+    light_map: Vec<f32>,
     bfs_dist: Vec<i32>,
     bfs_parent: Vec<i32>,
     bfs_queue: Vec<usize>,
+    bfs_goal: Vec<bool>,
     rooms: Vec<Room>,
     torches: Vec<(i32, i32, f64)>,
-    torch_flicker: Vec<f64>,
     enemies: Vec<Enemy>,
     treasures: Vec<Treasure>,
     sparks: Vec<Spark>,
@@ -205,12 +206,13 @@ impl DungeonAnim {
 
             grid: Vec::new(),
             wall_glyphs: Vec::new(),
+            light_map: Vec::new(),
             bfs_dist: Vec::new(),
             bfs_parent: Vec::new(),
             bfs_queue: Vec::new(),
+            bfs_goal: Vec::new(),
             rooms: Vec::with_capacity(MAX_ROOMS),
             torches: Vec::with_capacity(MAX_TORCHES),
-            torch_flicker: Vec::with_capacity(MAX_TORCHES),
             enemies: Vec::with_capacity(MAX_ROOMS * 2),
             treasures: Vec::with_capacity(MAX_ROOMS * 2),
             sparks: Vec::with_capacity(32),
@@ -240,9 +242,11 @@ impl DungeonAnim {
 
         self.grid.resize(len, Tile::Void);
         self.wall_glyphs.resize(len, ' ');
+        self.light_map.resize(len, 0.0);
         self.bfs_dist.resize(len, -1);
         self.bfs_parent.resize(len, -1);
         self.bfs_queue.resize(len, 0);
+        self.bfs_goal.resize(len, false);
 
         self.hero_hp = 12;
         self.hero_max_hp = 12;
@@ -596,6 +600,24 @@ impl DungeonAnim {
         let all_cleared =
             self.treasures.iter().all(|t| t.collected) && self.enemies.iter().all(|e| !e.alive);
 
+        self.bfs_goal.fill(false);
+        if !all_cleared {
+            for t in &self.treasures {
+                if !t.collected {
+                    if let Some(i) = self.idx(t.x, t.y) {
+                        self.bfs_goal[i] = true;
+                    }
+                }
+            }
+            for e in &self.enemies {
+                if e.alive {
+                    if let Some(i) = self.idx(e.x, e.y) {
+                        self.bfs_goal[i] = true;
+                    }
+                }
+            }
+        }
+
         let mut goal_idx: Option<usize> = None;
         let dirs = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
@@ -606,16 +628,12 @@ impl DungeonAnim {
             let cy = (cur / self.map_w) as i32;
 
             if cur != start_idx {
-                let has_treasure = self
-                    .treasures
-                    .iter()
-                    .any(|t| !t.collected && t.x == cx && t.y == cy);
-                let has_enemy = self
-                    .enemies
-                    .iter()
-                    .any(|e| e.alive && e.x == cx && e.y == cy);
-                let is_stairs = all_cleared && self.grid[cur] == Tile::Stairs;
-                if has_treasure || has_enemy || is_stairs {
+                let is_goal = if all_cleared {
+                    self.grid[cur] == Tile::Stairs
+                } else {
+                    self.bfs_goal[cur]
+                };
+                if is_goal {
                     goal_idx = Some(cur);
                     break;
                 }
@@ -835,44 +853,69 @@ impl Animation for DungeonAnim {
         let w_max = self.wall_lut.len() - 1;
         let f_max = self.floor_lut.len() - 1;
 
-        // L1: torch flicker depends only on (t, phase): evaluate once per torch per frame.
-        self.torch_flicker.clear();
-        for &(_, _, phase) in &self.torches {
-            self.torch_flicker
-                .push(0.85 + 0.15 * (t * 7.5 + phase).sin());
-        }
+        // L1: stamp hero lantern + each torch into a preallocated light_map over only
+        // their bounded influence boxes (O(torches) instead of O(cells * torches)),
+        // and evaluate each torch's sin() flicker once per frame.
+        self.light_map.fill(0.0);
+        let mw = self.map_w as i32;
+        let mh = self.map_h as i32;
 
-        for y in 0..self.map_h as i32 {
-            let sy = y + 1;
+        // Hero lantern (radius 12.5, y scaled by 1.8 -> |dy| <= 6)
+        let hx0 = (self.hero_x - 12).max(0);
+        let hx1 = (self.hero_x + 12).min(mw - 1);
+        let hy0 = (self.hero_y - 7).max(0);
+        let hy1 = (self.hero_y + 7).min(mh - 1);
+        for y in hy0..=hy1 {
             let dy = ((y - self.hero_y) as f64) * 1.8;
             let dy2 = dy * dy;
-            for x in 0..self.map_w as i32 {
-                let i = y as usize * self.map_w + x as usize;
+            let row = y as usize * self.map_w;
+            for x in hx0..=hx1 {
+                let dx = (x - self.hero_x) as f64;
+                let d2 = dx * dx + dy2;
+                if d2 < 12.5 * 12.5 {
+                    let l = ((1.0 - smoothstep(2.0, 12.5, d2.sqrt())) * 0.95) as f32;
+                    self.light_map[row + x as usize] = l;
+                }
+            }
+        }
+
+        // Wall torches (radius TORCH_RADIUS=8.5, y scaled by 1.8 -> |dy| <= 4)
+        let r_sq = TORCH_RADIUS * TORCH_RADIUS;
+        for &(tx, ty, phase) in &self.torches {
+            let flicker = 0.85 + 0.15 * (t * 7.5 + phase).sin();
+            let scale = 0.72 * flicker;
+            let tx0 = (tx - 8).max(0);
+            let tx1 = (tx + 8).min(mw - 1);
+            let ty0 = (ty - 4).max(0);
+            let ty1 = (ty + 4).min(mh - 1);
+            for y in ty0..=ty1 {
+                let tdy = ((y - ty) as f64) * 1.8;
+                let tdy2 = tdy * tdy;
+                let row = y as usize * self.map_w;
+                for x in tx0..=tx1 {
+                    let tdx = (x - tx) as f64;
+                    let d2 = tdx * tdx + tdy2;
+                    if d2 < r_sq {
+                        let tl = ((1.0 - smoothstep(1.0, TORCH_RADIUS, d2.sqrt())) * scale) as f32;
+                        let cell = &mut self.light_map[row + x as usize];
+                        if tl > *cell {
+                            *cell = tl;
+                        }
+                    }
+                }
+            }
+        }
+
+        for y in 0..mh {
+            let sy = y + 1;
+            let row = y as usize * self.map_w;
+            for x in 0..mw {
+                let i = row + x as usize;
                 let tile = self.grid[i];
                 if tile == Tile::Void {
                     continue;
                 }
-
-                // Compute lantern + torchlight intensity
-                let dx = (x - self.hero_x) as f64;
-                let hero_dist = (dx * dx + dy2).sqrt();
-                let mut light = (1.0 - smoothstep(2.0, 12.5, hero_dist)) * 0.95;
-
-                for (&(tx, ty, _), &flicker) in self.torches.iter().zip(&self.torch_flicker) {
-                    let tdx = (x - tx) as f64;
-                    let tdy = ((y - ty) as f64) * 1.8;
-                    // Cheap box reject before the sqrt.
-                    if tdx.abs() >= TORCH_RADIUS || tdy.abs() >= TORCH_RADIUS {
-                        continue;
-                    }
-                    let td = (tdx * tdx + tdy * tdy).sqrt();
-                    if td < TORCH_RADIUS {
-                        let tl = (1.0 - smoothstep(1.0, TORCH_RADIUS, td)) * 0.72 * flicker;
-                        if tl > light {
-                            light = tl;
-                        }
-                    }
-                }
+                let light = self.light_map[i] as f64;
 
                 match tile {
                     Tile::Wall => {
