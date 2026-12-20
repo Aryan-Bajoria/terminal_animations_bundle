@@ -1,7 +1,11 @@
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 
-use anim_core::{build_oklab_lut, AirflowOpts, AnimError, Animation, AnimationMeta, Rgb, Surface};
+use anim_core::{
+    build_oklab_lut, tick, AirflowOpts, AnimError, Animation, AnimationMeta, Rgb, Surface,
+};
+
+use super::StackStr;
 
 pub const META: AnimationMeta = AnimationMeta {
     slug: "circuit",
@@ -368,14 +372,86 @@ struct BoxSpec {
     role: BoxRole,
 }
 
+/// Named IC boxes, used to index per-frame pulse state without hashing (M11, L10).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BoxId {
+    Clk,
+    Io,
+    Alu,
+    Mem,
+    Pc,
+    Decode,
+    Pipe,
+    Reg,
+}
+
+impl BoxId {
+    const COUNT: usize = 8;
+
+    fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "CLK" => Self::Clk,
+            "I/O" => Self::Io,
+            "ALU" => Self::Alu,
+            "MEM" => Self::Mem,
+            "PC" => Self::Pc,
+            "DECODE" => Self::Decode,
+            "PIPE" => Self::Pipe,
+            "REG" => Self::Reg,
+            _ => return None,
+        })
+    }
+
+    const fn idx(self) -> usize {
+        self as usize
+    }
+}
+
+/// Pipeline stage of a bus trace, precomputed from its stage string (M11).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Clk,
+    PcDec,
+    Ctrl,
+    OpA,
+    OpB,
+    AluExt,
+    MemExt,
+    Wb,
+    AluMem,
+    Dma,
+    Other,
+}
+
+impl Stage {
+    fn from_name(name: &str) -> Self {
+        match name {
+            "clk" => Self::Clk,
+            "pc_dec" => Self::PcDec,
+            "ctrl" => Self::Ctrl,
+            "op_a" => Self::OpA,
+            "op_b" => Self::OpB,
+            "alu_ext" => Self::AluExt,
+            "mem_ext" => Self::MemExt,
+            "wb" => Self::Wb,
+            "alu_mem" => Self::AluMem,
+            "dma" => Self::Dma,
+            _ => Self::Other,
+        }
+    }
+}
+
 struct BitTrace {
     points: Vec<(i32, i32)>,
-    vias: HashSet<(i32, i32)>,
-    src: &'static str,
-    dst: &'static str,
-    src_pin: Option<(i32, i32)>,
-    dst_pin: Option<(i32, i32)>,
-    stage: &'static str,
+    /// `is_via[i]` is true when `points[i]` is one of this trace's via positions.
+    is_via: Vec<bool>,
+    src: Option<BoxId>,
+    dst: Option<BoxId>,
+    src_is_exec: bool,
+    /// Indices into `FullLayout::pins` (deduplicated pin positions).
+    src_pin: Option<usize>,
+    dst_pin: Option<usize>,
+    stage: Stage,
     bit_idx: usize,
     speed: f64,
     period: f64,
@@ -402,6 +478,8 @@ struct FullLayout {
     alu_notch_y: i32,
     traces: Vec<BitTrace>,
     static_cells: Vec<StaticCell>,
+    /// Unique trace endpoint pin positions, in first-seen order.
+    pins: Vec<(i32, i32)>,
 }
 
 fn append_seg(pts: &mut Vec<(i32, i32)>, x0: i32, y0: i32, x1: i32, y1: i32) {
@@ -2156,6 +2234,17 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
     }
 
     // Build BitTraces and emit static trace/via cells
+    let mut pins: Vec<(i32, i32)> = Vec::new();
+    let mut pin_slot = |p: Option<(i32, i32)>| -> Option<usize> {
+        let p = p?;
+        Some(match pins.iter().position(|&q| q == p) {
+            Some(i) => i,
+            None => {
+                pins.push(p);
+                pins.len() - 1
+            }
+        })
+    };
     for spec in raw_traces {
         let mut gl = glyphs_for_path(&spec.pts, spec.src_pin, spec.dst_pin, spec.single_glyph);
         let mut vias = HashSet::new();
@@ -2181,14 +2270,16 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
                 attrs,
             });
         }
+        let is_via = spec.pts.iter().map(|p| vias.contains(p)).collect();
         traces.push(BitTrace {
             points: spec.pts,
-            vias,
-            src: spec.src,
-            dst: spec.dst,
-            src_pin: spec.src_pin,
-            dst_pin: spec.dst_pin,
-            stage: spec.stage,
+            is_via,
+            src: BoxId::from_name(spec.src),
+            dst: BoxId::from_name(spec.dst),
+            src_is_exec: spec.src == "EXEC",
+            src_pin: pin_slot(spec.src_pin),
+            dst_pin: pin_slot(spec.dst_pin),
+            stage: Stage::from_name(spec.stage),
             bit_idx: spec.bit_idx,
             speed: spec.speed,
             period: spec.period,
@@ -2214,21 +2305,52 @@ fn build_layout(cols: usize, rows: usize) -> FullLayout {
         alu_notch_y,
         traces,
         static_cells,
+        pins,
     }
 }
 
-fn take_chars(s: &str, max_chars: usize) -> String {
-    s.chars().take(max_chars).collect()
+/// Per-frame text buffer: large enough for the widest readout (telemetry line).
+type Txt = StackStr<128>;
+
+/// Formats into a stack buffer (no heap allocation).
+macro_rules! txt {
+    ($($arg:tt)*) => {
+        Txt::fmt(format_args!($($arg)*))
+    };
 }
 
-fn rot_chars(s: &str, shift: usize, len: usize) -> String {
-    let chars: Vec<char> = s.chars().collect();
-    let n = chars.len();
+/// Prefix of `s` holding at most `max_chars` chars (borrowed, no allocation).
+fn take_chars(s: &str, max_chars: usize) -> &str {
+    match s.char_indices().nth(max_chars) {
+        Some((byte, _)) => &s[..byte],
+        None => s,
+    }
+}
+
+/// `len` chars of `s` rotated left by `shift`, cycling as needed.
+fn rot_chars(s: &str, shift: usize, len: usize) -> Txt {
+    let mut out = Txt::new();
+    let n = s.chars().count();
     if n == 0 {
-        return String::new();
+        return out;
     }
     let sh = shift % n;
-    (0..len).map(|i| chars[(sh + i) % n]).collect()
+    for ch in s.chars().cycle().skip(sh).take(len) {
+        let mut b = [0u8; 4];
+        let _ = std::fmt::Write::write_str(&mut out, ch.encode_utf8(&mut b));
+    }
+    out
+}
+
+/// Four-cell bar: `on` glyph where the bit (MSB first) of `val` is set.
+fn bit_bar(val: u8, bits: u32, on: char, off: char) -> Txt {
+    let mut out = Txt::new();
+    for i in (0..bits).rev() {
+        let ch = if ((val >> i) & 1) != 0 { on } else { off };
+        let mut b = [0u8; 4];
+        let _ = std::fmt::Write::write_str(&mut out, ch.encode_utf8(&mut b));
+    }
+    out
 }
 
 struct PcbTracesAnim {
@@ -2240,6 +2362,8 @@ struct PcbTracesAnim {
     alu_lut: Vec<Rgb>,
     exec_trace: Vec<StepState>,
     cached_layout: Option<FullLayout>,
+    /// Per-pin strongest spark this frame, indexed like `FullLayout::pins`; reused across frames.
+    pin_pulse: Vec<Option<(f64, bool)>>,
 }
 
 impl PcbTracesAnim {
@@ -2271,11 +2395,30 @@ impl Animation for PcbTracesAnim {
             None => true,
         };
         if needs_rebuild {
-            self.cached_layout = Some(build_layout(cols, rows));
+            let layout = build_layout(cols, rows);
+            self.pin_pulse.clear();
+            self.pin_pulse.resize(layout.pins.len(), None);
+            self.cached_layout = Some(layout);
         }
-        let Some(layout) = self.cached_layout.as_ref() else {
-            return;
-        };
+        let mut pin_pulse = std::mem::take(&mut self.pin_pulse);
+        pin_pulse.fill(None);
+        if let Some(layout) = self.cached_layout.as_ref() {
+            self.render_frame(surf, layout, &mut pin_pulse, t);
+        }
+        self.pin_pulse = pin_pulse;
+    }
+}
+
+impl PcbTracesAnim {
+    fn render_frame(
+        &self,
+        surf: &mut Surface,
+        layout: &FullLayout,
+        pin_pulse: &mut [Option<(f64, bool)>],
+        t: f64,
+    ) {
+        let cols = surf.cols;
+        let rows = surf.rows;
 
         let b1_max = self.bit1_lut.len() - 1;
         let b0_max = self.bit0_lut.len() - 1;
@@ -2296,7 +2439,7 @@ impl Animation for PcbTracesAnim {
         // 2. Deterministic real CPU instruction pipeline
         let cycle_sec = 2.0;
         let n_steps = self.exec_trace.len() as i32;
-        let step_idx = ((t / cycle_sec).floor() as i32).rem_euclid(n_steps) as usize;
+        let step_idx = tick(t, 1.0 / cycle_sec).rem_euclid(n_steps) as usize;
         let phase = t.rem_euclid(cycle_sec) / cycle_sec;
         let cur = &self.exec_trace[step_idx];
         let nxt = &self.exec_trace[(step_idx + 1) % self.exec_trace.len()];
@@ -2318,57 +2461,55 @@ impl Animation for PcbTracesAnim {
         let wb_prog = prog_win(phase, 0.72, 1.00);
         let wb_prev = prog_win(phase, 0.00, 0.30);
 
-        let mut ic_pulse: HashMap<&'static str, f64> =
-            layout.boxes.keys().map(|&k| (k, 0.0)).collect();
-        let mut pin_pulse: HashMap<(i32, i32), (f64, bool)> = HashMap::new();
+        // Fixed per-box pulse levels; boxes absent from the layout are never read (L10).
+        let mut ic_pulse = [0.0f64; BoxId::COUNT];
         let clk_beat = (1.0 - (t.rem_euclid(0.45) / 0.22)).clamp(0.0, 1.0);
-        if let Some(p) = ic_pulse.get_mut("CLK") {
-            *p = clk_beat * 0.9;
-        }
+        ic_pulse[BoxId::Clk.idx()] = clk_beat * 0.9;
 
         // 3. Animate real binary bit shapes & pin sparks on all buses
         let mut active_pkts = 0usize;
+        let clk_tick = tick(t, 10.0);
         for (tr_idx, tr) in layout.traces.iter().enumerate() {
             let n_pts = tr.points.len();
             if n_pts == 0 {
                 continue;
             }
-            let is_clk = tr.stage == "clk";
-            let (prog, bit_val): (f64, u8) = if tr.stage == "pc_dec" {
-                (if_prog, (cur.inst_word >> (tr.bit_idx + 4)) & 1)
-            } else if tr.stage == "ctrl" {
-                (ctrl_prog, (cur.op.code() >> (tr.bit_idx % 3)) & 1)
-            } else if tr.stage == "op_a" {
-                (op_prog, (cur.val_a >> tr.bit_idx) & 1)
-            } else if tr.stage == "op_b" {
-                (op_prog, (cur.val_b >> tr.bit_idx) & 1)
-            } else if (tr.stage == "alu_ext" || tr.stage == "mem_ext") && tr.src == "EXEC" {
-                (res_prog, (cur.result >> tr.bit_idx) & 1)
-            } else if tr.stage == "wb" {
-                if wb_prog >= 0.0 {
-                    (wb_prog * 0.55, (cur.result >> tr.bit_idx) & 1)
-                } else if wb_prev >= 0.0 {
-                    (0.55 + wb_prev * 0.45, (prv.result >> tr.bit_idx) & 1)
-                } else {
-                    (-1.0, 0)
+            let is_clk = tr.stage == Stage::Clk;
+            let (prog, bit_val): (f64, u8) = match tr.stage {
+                Stage::PcDec => (if_prog, (cur.inst_word >> (tr.bit_idx + 4)) & 1),
+                Stage::Ctrl => (ctrl_prog, (cur.op.code() >> (tr.bit_idx % 3)) & 1),
+                Stage::OpA => (op_prog, (cur.val_a >> tr.bit_idx) & 1),
+                Stage::OpB => (op_prog, (cur.val_b >> tr.bit_idx) & 1),
+                Stage::AluExt | Stage::MemExt if tr.src_is_exec => {
+                    (res_prog, (cur.result >> tr.bit_idx) & 1)
                 }
-            } else {
-                let cyc = (t + tr.phase).rem_euclid(tr.period);
-                let travel = (n_pts as f64 + tr.trail_len) / tr.speed;
-                if cyc >= travel {
-                    continue;
-                }
-                let bv = if is_clk {
-                    1
-                } else {
-                    let word = if tr.stage == "alu_mem" || tr.stage == "dma" {
-                        cur.result
+                Stage::Wb => {
+                    if wb_prog >= 0.0 {
+                        (wb_prog * 0.55, (cur.result >> tr.bit_idx) & 1)
+                    } else if wb_prev >= 0.0 {
+                        (0.55 + wb_prev * 0.45, (prv.result >> tr.bit_idx) & 1)
                     } else {
-                        cur.val_a
+                        (-1.0, 0)
+                    }
+                }
+                _ => {
+                    let cyc = (t + tr.phase).rem_euclid(tr.period);
+                    let travel = (n_pts as f64 + tr.trail_len) / tr.speed;
+                    if cyc >= travel {
+                        continue;
+                    }
+                    let bv = if is_clk {
+                        1
+                    } else {
+                        let word = if matches!(tr.stage, Stage::AluMem | Stage::Dma) {
+                            cur.result
+                        } else {
+                            cur.val_a
+                        };
+                        (word >> (tr.bit_idx % 4)) & 1
                     };
-                    (word >> (tr.bit_idx % 4)) & 1
-                };
-                (cyc / travel, bv)
+                    (cyc / travel, bv)
+                }
             };
 
             if prog < 0.0 {
@@ -2378,25 +2519,25 @@ impl Animation for PcbTracesAnim {
             active_pkts += 1;
             if prog < 0.22 {
                 let s = 1.0 - prog / 0.22;
-                if let Some(v) = ic_pulse.get_mut(tr.src) {
+                if let Some(id) = tr.src {
+                    let v = &mut ic_pulse[id.idx()];
                     *v = v.max(s * 0.8);
                 }
-                if let Some(sp) = tr.src_pin {
-                    let replace = pin_pulse.get(&sp).is_none_or(|prev| s > prev.0);
-                    if replace {
-                        pin_pulse.insert(sp, (s, is_clk));
+                if let Some(slot) = tr.src_pin.and_then(|i| pin_pulse.get_mut(i)) {
+                    if slot.is_none_or(|prev| s > prev.0) {
+                        *slot = Some((s, is_clk));
                     }
                 }
             }
             if prog > 0.76 {
                 let s = 1.0 - (prog - 0.76) / 0.24;
-                if let Some(v) = ic_pulse.get_mut(tr.dst) {
+                if let Some(id) = tr.dst {
+                    let v = &mut ic_pulse[id.idx()];
                     *v = v.max(s);
                 }
-                if let Some(dp) = tr.dst_pin {
-                    let replace = pin_pulse.get(&dp).is_none_or(|prev| s > prev.0);
-                    if replace {
-                        pin_pulse.insert(dp, (s, is_clk));
+                if let Some(slot) = tr.dst_pin.and_then(|i| pin_pulse.get_mut(i)) {
+                    if slot.is_none_or(|prev| s > prev.0) {
+                        *slot = Some((s, is_clk));
                     }
                 }
             }
@@ -2422,11 +2563,11 @@ impl Animation for PcbTracesAnim {
                     continue;
                 }
                 let energy = 1.0 - dist / trail;
-                let is_via = tr.vias.contains(&(px, py));
+                let is_via = tr.is_via[i];
 
                 if dist < 1.15 {
                     let glyph = if is_clk {
-                        if (((t * 10.0 + tr_idx as f64) as i32) & 1) != 0 {
+                        if (clk_tick.wrapping_add(tr_idx as i32) & 1) != 0 {
                             '✦'
                         } else {
                             '█'
@@ -2475,7 +2616,10 @@ impl Animation for PcbTracesAnim {
         }
 
         // Crisp pin launch/arrival sparks
-        for (&(px, py), &(strength, is_clk_pin)) in &pin_pulse {
+        for (&(px, py), &pulse) in layout.pins.iter().zip(pin_pulse.iter()) {
+            let Some((strength, is_clk_pin)) = pulse else {
+                continue;
+            };
             if strength < 0.25 {
                 continue;
             }
@@ -2492,11 +2636,10 @@ impl Animation for PcbTracesAnim {
         }
 
         // 4. Peripheral Chip Interiors (CLK, I/O, ALU, MEM)
-        let tick = (t * 10.0) as i32;
-        let cyc_num = ((t * 24.0) as i32) & 0xFFFF;
+        let cyc_num = tick(t, 24.0) & 0xFFFF;
 
         if let Some(b) = layout.boxes.get("CLK") {
-            let p = ic_pulse["CLK"];
+            let p = ic_pulse[BoxId::Clk.idx()];
             let xtal = if p > 0.55 {
                 '✦'
             } else if p > 0.25 {
@@ -2505,15 +2648,15 @@ impl Animation for PcbTracesAnim {
                 '○'
             };
             let txt = if b.w >= 14 {
-                format!("{xtal} 48.0MHz")
+                txt!("{xtal} 48.0MHz")
             } else {
-                format!("{xtal} 48M")
+                txt!("{xtal} 48M")
             };
             let max_w = (b.w - 3).max(0) as usize;
             surf.draw_text(
                 b.x + 2,
                 b.y + 1,
-                &take_chars(&txt, max_w),
+                take_chars(&txt, max_w),
                 Some(if p > 0.45 {
                     self.clk_lut[clk_max]
                 } else {
@@ -2526,7 +2669,7 @@ impl Animation for PcbTracesAnim {
                 surf.draw_text(
                     b.x + 2,
                     b.y + 2,
-                    &take_chars("XTAL ┤█├ PLL●", max_w),
+                    take_chars("XTAL ┤█├ PLL●", max_w),
                     Some(if p > 0.35 {
                         self.trace_lut[36]
                     } else {
@@ -2537,7 +2680,7 @@ impl Animation for PcbTracesAnim {
                 );
                 let wave_hi = "┌─┐_┌─┐_┌─┐_┌─┐_";
                 let wave_lo = "└─┘‾└─┘‾└─┘‾└─┘‾";
-                let sh = tick.rem_euclid(4) as usize;
+                let sh = clk_tick.rem_euclid(4) as usize;
                 let w_len = (b.w - 4).max(4) as usize;
                 surf.draw_text(
                     b.x + 2,
@@ -2562,7 +2705,7 @@ impl Animation for PcbTracesAnim {
                 surf.draw_text(
                     b.x + 2,
                     b.y + 7,
-                    &take_chars(&format!("CYC:{cyc_num:04X}"), max_w),
+                    take_chars(&txt!("CYC:{cyc_num:04X}"), max_w),
                     Some(self.ic_lut[22]),
                     None,
                     2,
@@ -2571,10 +2714,10 @@ impl Animation for PcbTracesAnim {
         }
 
         if let Some(b) = layout.boxes.get("I/O") {
-            let p = ic_pulse["I/O"];
-            let tx_on = tick.rem_euclid(6) < 3 || p > 0.4;
-            let rx_on = (tick + 3).rem_euclid(6) < 3 || p > 0.3;
-            let io_str = format!(
+            let p = ic_pulse[BoxId::Io.idx()];
+            let tx_on = clk_tick.rem_euclid(6) < 3 || p > 0.4;
+            let rx_on = clk_tick.wrapping_add(3).rem_euclid(6) < 3 || p > 0.3;
+            let io_str = txt!(
                 "{}TX {}RX",
                 if tx_on { '●' } else { '○' },
                 if rx_on { '●' } else { '○' }
@@ -2583,7 +2726,7 @@ impl Animation for PcbTracesAnim {
             surf.draw_text(
                 b.x + 2,
                 b.y + 1,
-                &take_chars(&io_str, max_w),
+                take_chars(&io_str, max_w),
                 Some(if p > 0.4 {
                     self.bit1_lut[b1_max]
                 } else {
@@ -2597,10 +2740,7 @@ impl Animation for PcbTracesAnim {
                 surf.draw_text(
                     b.x + 2,
                     b.y + 2,
-                    &take_chars(
-                        &format!("IRQ:{} DMA:●", if irq_on { '●' } else { '○' }),
-                        max_w,
-                    ),
+                    take_chars(&txt!("IRQ:{} DMA:●", if irq_on { '●' } else { '○' }), max_w),
                     Some(if irq_on {
                         self.bit1_lut[b1_max]
                     } else {
@@ -2612,7 +2752,7 @@ impl Animation for PcbTracesAnim {
                 surf.draw_text(
                     b.x + 2,
                     b.y + 4,
-                    &take_chars(&format!("IN  {:04b}", cur.val_a), max_w),
+                    take_chars(&txt!("IN  {:04b}", cur.val_a), max_w),
                     Some(if p > 0.3 {
                         self.bit1_lut[36]
                     } else {
@@ -2624,7 +2764,7 @@ impl Animation for PcbTracesAnim {
                 surf.draw_text(
                     b.x + 2,
                     b.y + 5,
-                    &take_chars(&format!("OUT {:04b}", cur.result), max_w),
+                    take_chars(&txt!("OUT {:04b}", cur.result), max_w),
                     Some(if p > 0.3 {
                         self.trace_lut[40]
                     } else {
@@ -2633,12 +2773,13 @@ impl Animation for PcbTracesAnim {
                     None,
                     if p > 0.3 { 0 } else { 2 },
                 );
-                let lvl = ((p + 0.25).clamp(0.0, 1.0) * 4.0) as usize;
-                let bar: String = (0..4).map(|i| if i < lvl { '▓' } else { '░' }).collect();
+                const FIFO_BARS: [&str; 5] = ["░░░░", "▓░░░", "▓▓░░", "▓▓▓░", "▓▓▓▓"];
+                let lvl = (((p + 0.25).clamp(0.0, 1.0) * 4.0) as usize).min(4);
+                let bar = FIFO_BARS[lvl];
                 surf.draw_text(
                     b.x + 2,
                     b.y + 7,
-                    &take_chars(&format!("FIFO {bar}"), max_w),
+                    take_chars(&txt!("FIFO {bar}"), max_w),
                     Some(self.trace_lut[34]),
                     None,
                     2,
@@ -2647,18 +2788,18 @@ impl Animation for PcbTracesAnim {
         }
 
         if let Some(b) = layout.boxes.get("ALU") {
-            let p = ic_pulse["ALU"];
+            let p = ic_pulse[BoxId::Alu.idx()];
             let sym = cur.op.sym();
             let op_s = if b.w >= 13 {
-                format!("{sym} {} FPU", cur.op)
+                txt!("{sym} {} FPU", cur.op)
             } else {
-                format!("{sym} {}", cur.op)
+                txt!("{sym} {}", cur.op)
             };
             let max_w = (b.w - 3).max(0) as usize;
             surf.draw_text(
                 b.x + 2,
                 b.y + 1,
-                &take_chars(&op_s, max_w),
+                take_chars(&op_s, max_w),
                 Some(if p > 0.35 {
                     self.alu_lut[alu_max]
                 } else {
@@ -2668,37 +2809,13 @@ impl Animation for PcbTracesAnim {
                 if p > 0.35 { 1 } else { 0 },
             );
             if b.h >= 8 {
-                let v0: String = (0..4)
-                    .map(|i| {
-                        if ((cur.val_a >> (3 - i)) & 1) != 0 {
-                            '▓'
-                        } else {
-                            '░'
-                        }
-                    })
-                    .collect();
-                let v1: String = (0..4)
-                    .map(|i| {
-                        if ((cur.val_b >> (3 - i)) & 1) != 0 {
-                            '▓'
-                        } else {
-                            '░'
-                        }
-                    })
-                    .collect();
-                let vo: String = (0..4)
-                    .map(|i| {
-                        if ((cur.result >> (3 - i)) & 1) != 0 {
-                            '█'
-                        } else {
-                            '░'
-                        }
-                    })
-                    .collect();
+                let v0 = bit_bar(cur.val_a, 4, '▓', '░');
+                let v1 = bit_bar(cur.val_b, 4, '▓', '░');
+                let vo = bit_bar(cur.result, 4, '█', '░');
                 surf.draw_text(
                     b.x + 2,
                     b.y + 3,
-                    &take_chars(&format!("V0  {v0}"), max_w),
+                    take_chars(&txt!("V0  {}", v0.as_str()), max_w),
                     Some(self.bit1_lut[34]),
                     None,
                     0,
@@ -2706,7 +2823,7 @@ impl Animation for PcbTracesAnim {
                 surf.draw_text(
                     b.x + 2,
                     b.y + 4,
-                    &take_chars(&format!("V1  {v1}"), max_w),
+                    take_chars(&txt!("V1  {}", v1.as_str()), max_w),
                     Some(self.bit0_lut[34]),
                     None,
                     0,
@@ -2714,7 +2831,7 @@ impl Animation for PcbTracesAnim {
                 surf.draw_text(
                     b.x + 2,
                     b.y + 5,
-                    &take_chars(&format!("RES {vo}"), max_w),
+                    take_chars(&txt!("RES {}", vo.as_str()), max_w),
                     Some(if p > 0.35 {
                         self.bit1_lut[b1_max]
                     } else {
@@ -2726,7 +2843,7 @@ impl Animation for PcbTracesAnim {
                 surf.draw_text(
                     b.x + 2,
                     b.y + 7,
-                    &take_chars(&format!("OUT 0x{:X} C{}", cur.result, cur.carry), max_w),
+                    take_chars(&txt!("OUT 0x{:X} C{}", cur.result, cur.carry), max_w),
                     Some(self.ic_lut[24]),
                     None,
                     2,
@@ -2735,7 +2852,7 @@ impl Animation for PcbTracesAnim {
         }
 
         if let Some(b) = layout.boxes.get("MEM") {
-            let p = ic_pulse["MEM"];
+            let p = ic_pulse[BoxId::Mem.idx()];
             let m_now = if phase >= 0.88 {
                 &cur.mem_after
             } else {
@@ -2747,8 +2864,8 @@ impl Animation for PcbTracesAnim {
                 surf.draw_text(
                     b.x + 2,
                     b.y + 1,
-                    &take_chars(
-                        &format!("A:0x0{} W{}", cur.rd, if we_on { '●' } else { '○' }),
+                    take_chars(
+                        &txt!("A:0x0{} W{}", cur.rd, if we_on { '●' } else { '○' }),
                         max_w,
                     ),
                     Some(if we_on {
@@ -2774,11 +2891,11 @@ impl Animation for PcbTracesAnim {
                         }),
                         if hit { 1 } else { 2 },
                     );
-                    let lbl = format!("M{mi} {:04b} {:X}", m_val, m_val);
+                    let lbl = txt!("M{mi} {:04b} {:X}", m_val, m_val);
                     surf.draw_text(
                         b.x + 3,
                         ry,
-                        &take_chars(&lbl, (b.w - 4).max(0) as usize),
+                        take_chars(&lbl, (b.w - 4).max(0) as usize),
                         Some(if hit {
                             self.bit1_lut[b1_max]
                         } else {
@@ -2791,7 +2908,7 @@ impl Animation for PcbTracesAnim {
                 surf.draw_text(
                     b.x + 2,
                     b.y + 7,
-                    &take_chars("SRAM 4x4B", max_w),
+                    take_chars("SRAM 4x4B", max_w),
                     Some(self.ic_lut[18]),
                     None,
                     2,
@@ -2804,7 +2921,7 @@ impl Animation for PcbTracesAnim {
                     surf.draw_text(
                         b.x + 2,
                         ry,
-                        &take_chars(&format!("{mi}:{:04b}", m_val), max_w),
+                        take_chars(&txt!("{mi}:{:04b}", m_val), max_w),
                         Some(if hit {
                             self.bit1_lut[b1_max]
                         } else {
@@ -2824,7 +2941,7 @@ impl Animation for PcbTracesAnim {
             surf.draw_text(
                 b.x + 2,
                 b.y + 1,
-                &take_chars(&format!("PC:0x{:02X}", cur.pc), max_w),
+                take_chars(&txt!("PC:0x{:02X}", cur.pc), max_w),
                 Some(if hi {
                     self.clk_lut[clk_max]
                 } else {
@@ -2835,9 +2952,9 @@ impl Animation for PcbTracesAnim {
             );
             if b.h >= 5 {
                 let ibits = if b.w >= 14 {
-                    format!("{:08b}", cur.inst_word)
+                    txt!("{:08b}", cur.inst_word)
                 } else {
-                    format!("{:04b}", cur.inst_word >> 4)
+                    txt!("{:04b}", cur.inst_word >> 4)
                 };
                 for (bi, ch) in ibits.chars().take((b.w - 4).max(1) as usize).enumerate() {
                     let is_one = ch == '1';
@@ -2865,7 +2982,7 @@ impl Animation for PcbTracesAnim {
                 surf.draw_text(
                     b.x + 2,
                     b.y + 3,
-                    &take_chars(&format!("Q0:{} Q1:{}", cur.op, nxt.op), max_w),
+                    take_chars(&txt!("Q0:{} Q1:{}", cur.op, nxt.op), max_w),
                     Some(if hi {
                         self.trace_lut[36]
                     } else {
@@ -2877,7 +2994,7 @@ impl Animation for PcbTracesAnim {
                 surf.draw_text(
                     b.x + 2,
                     b.y + 4,
-                    &take_chars(&format!("NEXT ▸ 0x{:02X}", cur.pc.wrapping_add(4)), max_w),
+                    take_chars(&txt!("NEXT ▸ 0x{:02X}", cur.pc.wrapping_add(4)), max_w),
                     Some(self.ic_lut[18]),
                     None,
                     2,
@@ -2888,11 +3005,11 @@ impl Animation for PcbTracesAnim {
         if let Some(b) = layout.boxes.get("DECODE") {
             let hi = ctrl_prog >= 0.0;
             let max_w = (b.w - 3).max(0) as usize;
-            let asm = format!("{:<3} R{},R{},R{}", cur.op, cur.rd, cur.rs1, cur.rs2);
+            let asm = txt!("{:<3} R{},R{},R{}", cur.op, cur.rd, cur.rs1, cur.rs2);
             surf.draw_text(
                 b.x + 2,
                 b.y + 1,
-                &take_chars(&asm, max_w),
+                take_chars(&asm, max_w),
                 Some(if hi {
                     self.bit1_lut[b1_max]
                 } else {
@@ -2905,7 +3022,7 @@ impl Animation for PcbTracesAnim {
                 surf.draw_text(
                     b.x + 2,
                     b.y + 2,
-                    &take_chars(&format!("OP:{:03b} WE:1 ALU:1", cur.op.code()), max_w),
+                    take_chars(&txt!("OP:{:03b} WE:1 ALU:1", cur.op.code()), max_w),
                     Some(if hi {
                         self.clk_lut[40]
                     } else {
@@ -2914,24 +3031,11 @@ impl Animation for PcbTracesAnim {
                     None,
                     if hi { 0 } else { 2 },
                 );
-                let uop: String = (0..8)
-                    .rev()
-                    .map(|i| {
-                        if ((cur.inst_word >> i) & 1) != 0 {
-                            if hi {
-                                '▓'
-                            } else {
-                                '▒'
-                            }
-                        } else {
-                            '░'
-                        }
-                    })
-                    .collect();
+                let uop = bit_bar(cur.inst_word, 8, if hi { '▓' } else { '▒' }, '░');
                 surf.draw_text(
                     b.x + 2,
                     b.y + 3,
-                    &take_chars(&format!("uOP {uop}"), max_w),
+                    take_chars(&txt!("uOP {}", uop.as_str()), max_w),
                     Some(if hi {
                         self.bit1_lut[38]
                     } else {
@@ -2943,8 +3047,8 @@ impl Animation for PcbTracesAnim {
                 surf.draw_text(
                     b.x + 2,
                     b.y + 4,
-                    &take_chars(
-                        &format!("S1:R{} S2:R{} D:R{}", cur.rs1, cur.rs2, cur.rd),
+                    take_chars(
+                        &txt!("S1:R{} S2:R{} D:R{}", cur.rs1, cur.rs2, cur.rd),
                         max_w,
                     ),
                     Some(if hi {
@@ -2977,20 +3081,20 @@ impl Animation for PcbTracesAnim {
                 } else {
                     0
                 };
-                let mut bar = String::new();
+                let mut bar = StackStr::<16>::new();
                 for _ in 0..filled {
-                    bar.push('█');
+                    let _ = std::fmt::Write::write_str(&mut bar, "█");
                 }
                 if active && filled < 4 {
-                    bar.push('▓');
+                    let _ = std::fmt::Write::write_str(&mut bar, "▓");
                 }
-                while bar.chars().count() < 4 {
-                    bar.push('░');
+                while bar.char_len() < 4 {
+                    let _ = std::fmt::Write::write_str(&mut bar, "░");
                 }
                 surf.draw_text(
                     b.x + 2,
                     ry,
-                    &take_chars(&format!("{sname} {bar}"), max_w),
+                    take_chars(&txt!("{sname} {}", bar.as_str()), max_w),
                     Some(if active {
                         self.bit1_lut[b1_max]
                     } else {
@@ -3003,6 +3107,7 @@ impl Animation for PcbTracesAnim {
         }
 
         if let Some(b) = layout.boxes.get("REG") {
+            const REG_NAMES: [&str; 4] = ["R0", "R1", "R2", "R3"];
             let regs_now = if phase >= 0.90 {
                 &cur.regs_after
             } else {
@@ -3044,7 +3149,7 @@ impl Animation for PcbTracesAnim {
                 surf.draw_text(
                     b.x + 2,
                     ry,
-                    &format!("R{r_idx}"),
+                    REG_NAMES[r_idx],
                     Some(if is_wb {
                         self.alu_lut[alu_max]
                     } else if is_src {
@@ -3075,15 +3180,7 @@ impl Animation for PcbTracesAnim {
                     surf.set_glyph(b.x + 5 + bi as i32, ry, ch, Some(fg), at);
                 }
                 if b.w >= 19 {
-                    let leds: String = (0..4)
-                        .map(|i| {
-                            if ((val >> (3 - i)) & 1) != 0 {
-                                '▓'
-                            } else {
-                                '░'
-                            }
-                        })
-                        .collect();
+                    let leds = bit_bar(val, 4, '▓', '░');
                     surf.draw_text(
                         b.x + 10,
                         ry,
@@ -3099,7 +3196,7 @@ impl Animation for PcbTracesAnim {
                     surf.draw_text(
                         b.x + b.w - 4,
                         ry,
-                        &format!("x{val:X}"),
+                        &txt!("x{val:X}"),
                         Some(if is_src || is_wb {
                             self.trace_lut[42]
                         } else {
@@ -3115,8 +3212,8 @@ impl Animation for PcbTracesAnim {
                 surf.draw_text(
                     b.x + 2,
                     b.y + b.h - 2,
-                    &take_chars(
-                        &format!("SP:0x{sp_val:02X}  WB:R{wb_reg}"),
+                    take_chars(
+                        &txt!("SP:0x{sp_val:02X}  WB:R{wb_reg}"),
                         (b.w - 3).max(0) as usize,
                     ),
                     Some(self.ic_lut[20]),
@@ -3137,9 +3234,9 @@ impl Animation for PcbTracesAnim {
         };
 
         let op_label = if aw >= 16 {
-            format!("{} {}", cur.op.sym(), cur.op)
+            txt!("{} {}", cur.op.sym(), cur.op)
         } else {
-            cur.op.as_str().to_string()
+            txt!("{}", cur.op.as_str())
         };
         surf.draw_text(
             ax + if aw >= 20 { 6 } else { 4 },
@@ -3304,7 +3401,7 @@ impl Animation for PcbTracesAnim {
                     surf.draw_text(
                         fx,
                         flags_y,
-                        &format!("{fch}{fv}"),
+                        &txt!("{fch}{fv}"),
                         Some(if f_hi {
                             self.bit1_lut[b1_max]
                         } else {
@@ -3321,7 +3418,7 @@ impl Animation for PcbTracesAnim {
             surf.draw_text(
                 ax + 3,
                 mid_y,
-                &format!("{:04b}", cur.result),
+                &txt!("{:04b}", cur.result),
                 Some(self.alu_lut[ci]),
                 None,
                 if alu_active { 1 } else { 0 },
@@ -3330,7 +3427,7 @@ impl Animation for PcbTracesAnim {
 
         // 7. Bottom telemetry readout centered on bottom rail
         if rows >= 14 {
-            let telem = format!(
+            let telem = txt!(
                 "PC 0x{:02X} · {} R{} = {:04b} {} {:04b} -> {:04b} · PKT {:02}",
                 cur.pc,
                 cur.op,
@@ -3341,14 +3438,14 @@ impl Animation for PcbTracesAnim {
                 cur.result,
                 active_pkts
             );
-            let telem_chars = telem.chars().count();
+            let telem_chars = telem.char_len();
             if telem_chars + 12 < cols {
                 let tx = ((cols - telem_chars) / 2) as i32;
                 let ry = (rows - 1) as i32;
                 surf.draw_text(tx, ry, &telem, Some(self.ic_lut[20]), None, 2);
-                let rtok = format!("-> {:04b}", cur.result);
-                if let Some(byte_pos) = telem.find(&rtok) {
-                    let char_off = telem[..byte_pos].chars().count() as i32;
+                let rtok = txt!("-> {:04b}", cur.result);
+                if let Some(byte_pos) = telem.as_str().find(rtok.as_str()) {
+                    let char_off = telem.as_str()[..byte_pos].chars().count() as i32;
                     surf.draw_text(
                         tx + char_off,
                         ry,
@@ -3374,5 +3471,6 @@ pub fn build(palette: &str, _opts: &AirflowOpts) -> Result<Box<dyn Animation>, A
         alu_lut: build_oklab_lut(&spec.alu, 48),
         exec_trace: build_trace_program(),
         cached_layout: None,
+        pin_pulse: Vec::new(),
     }))
 }

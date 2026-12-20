@@ -5,6 +5,8 @@ use anim_core::{
     BAYER4, SHADE_BLOCKS, SPARKLE_GLYPHS,
 };
 
+use super::StackStr;
+
 pub const META: AnimationMeta = AnimationMeta {
     slug: "gears",
     title: "Interlocking Mechanical Gear Train",
@@ -118,6 +120,8 @@ struct GearCell {
     cos_a: f64,
     sin_a: f64,
     light: f64,
+    /// Brushed-metal sheen; depends only on the cell angle, so it is cached per layout (L1).
+    sheen: f64,
     bayer: f64,
     rim_glyph: char,
     rad_glyph: char,
@@ -309,6 +313,7 @@ fn build_layout(cols: usize, rows: usize) -> LayoutCache {
                     cos_a,
                     sin_a,
                     light,
+                    sheen: 0.12 * (2.0 * (ang + 0.55)).cos(),
                     bayer: bayer_row[(x as usize) & 3],
                     rim_glyph: contour_glyph_from_normal(cos_a, sin_a, true),
                     rad_glyph: radial_glyph(cos_a, sin_a),
@@ -612,7 +617,7 @@ impl Animation for GearTrainAnim {
                 }
 
                 // Shaded metallic rim & tooth body (Bayer 4x4 + brushed sheen)
-                let sheen = 0.12 * (2.0 * (cell.ang + 0.55)).cos();
+                let sheen = cell.sheen;
                 let bevel = if r > r_root - 0.35 {
                     0.12
                 } else if r < r_rim_in + 0.45 {
@@ -665,7 +670,10 @@ impl Animation for GearTrainAnim {
                 }
                 let life = prog / 0.72;
                 let dist = 0.75 + life * 1.9;
-                let seed_y = ((mp.z as f64 * (mp.alpha - theta_i)) / TAU) as i32;
+                // Truncated remainder keeps the seed identical for |v| < TICK_PERIOD and
+                // stops it saturating (freezing the wisps) on very long runs (M3).
+                let seed_y = (((mp.z as f64 * (mp.alpha - theta_i)) / TAU)
+                    % anim_core::math::TICK_PERIOD) as i32;
                 let lat = (hash2d((m_idx * 7 + p_k) as i32, seed_y, 0) - 0.5) * 0.7;
                 let px_u = mp.mx + mp.tx * dist + mp.nx * lat;
                 let py_u = mp.my + mp.ty * dist + mp.ny * lat;
@@ -756,40 +764,49 @@ impl Animation for GearTrainAnim {
         let in_rpm = OMEGA_INPUT.abs() * 60.0 / TAU;
         let out_rpm = in_rpm * (GEAR_SPECS[0].0 as f64 / GEAR_SPECS[3].0 as f64);
         let phase_byte = (((thetas[0]).rem_euclid(TAU) / TAU) * 255.0) as usize & 0xFF;
-        let phase_hex = format!(
-            "{}{}",
+        // Footer is formatted into stack buffers: zero heap allocation per frame (M11).
+        let phase_hex = StackStr::<8>::fmt(format_args!(
+            "0x{}{}",
             HEX_CHARS[phase_byte >> 4],
             HEX_CHARS[phase_byte & 0x0F]
-        );
+        ));
 
-        let segments: Vec<(String, Rgb, u8)> = if cols >= 72 {
-            vec![
-                ("RPM ".to_string(), self.ui_dim, 2),
-                (format!("{in_rpm:4.1}→{out_rpm:3.1}"), self.ui_hi, 0),
-                ("  ·  RATIO ".to_string(), self.ui_dim, 2),
-                ("1:1.33".to_string(), self.ui_hi, 0),
-                ("  ·  MESH ".to_string(), self.ui_dim, 2),
-                ("3/3 LOCK".to_string(), self.ui_hi, 1),
-                ("  ·  φ ".to_string(), self.ui_dim, 2),
-                (format!("0x{phase_hex}"), self.ui_hi, 0),
-            ]
+        let wide = cols >= 72;
+        let rpm = if wide {
+            StackStr::<24>::fmt(format_args!("{in_rpm:4.1}→{out_rpm:3.1}"))
         } else {
-            vec![
-                ("RPM ".to_string(), self.ui_dim, 2),
-                (format!("{in_rpm:.0}→{out_rpm:.1}"), self.ui_hi, 0),
-                (" · ".to_string(), self.ui_dim, 2),
-                ("1:1.33".to_string(), self.ui_hi, 0),
-                (" · ".to_string(), self.ui_dim, 2),
-                ("LOCK".to_string(), self.ui_hi, 1),
-            ]
+            StackStr::<24>::fmt(format_args!("{in_rpm:.0}→{out_rpm:.1}"))
+        };
+        let wide_segments: [(&str, Rgb, u8); 8] = [
+            ("RPM ", self.ui_dim, 2),
+            (&rpm, self.ui_hi, 0),
+            ("  ·  RATIO ", self.ui_dim, 2),
+            ("1:1.33", self.ui_hi, 0),
+            ("  ·  MESH ", self.ui_dim, 2),
+            ("3/3 LOCK", self.ui_hi, 1),
+            ("  ·  φ ", self.ui_dim, 2),
+            (&phase_hex, self.ui_hi, 0),
+        ];
+        let narrow_segments: [(&str, Rgb, u8); 6] = [
+            ("RPM ", self.ui_dim, 2),
+            (&rpm, self.ui_hi, 0),
+            (" · ", self.ui_dim, 2),
+            ("1:1.33", self.ui_hi, 0),
+            (" · ", self.ui_dim, 2),
+            ("LOCK", self.ui_hi, 1),
+        ];
+        let segments: &[(&str, Rgb, u8)] = if wide {
+            &wide_segments
+        } else {
+            &narrow_segments
         };
 
         let total_len: usize = segments.iter().map(|s| s.0.chars().count()).sum();
         let fx = ((cols_i - total_len as i32) / 2).max(3);
         let fy = cache.footer_y;
         let mut cur_x = fx;
-        for (txt, fg_c, attr) in &segments {
-            surf.draw_text(cur_x, fy, txt, Some(*fg_c), None, *attr);
+        for &(txt, fg_c, attr) in segments {
+            surf.draw_text(cur_x, fy, txt, Some(fg_c), None, attr);
             cur_x += txt.chars().count() as i32;
         }
     }
