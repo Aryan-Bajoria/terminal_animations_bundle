@@ -1,10 +1,12 @@
-use crate::animation::{AirflowOpts, Animation, AnimationMeta, KeyAction, RenderMode, UpAxis};
+use crate::animation::{
+    AirflowOpts, AnimError, Animation, AnimationMeta, KeyAction, RenderMode, UpAxis,
+};
 use crate::color::to_ratatui_color;
 use crate::math::Rng64;
 use crate::surface::{Surface, SurfaceWidget};
 use crate::terminal::{
-    is_quit_key, run_fullscreen_animation, run_shuffle_session, stop_requested,
-    take_active_kitty_cleanup, TerminalSession,
+    anim_error_of, flush_active_kitty_cleanup, is_quit_key, is_suspend_key, request_suspend,
+    run_fullscreen_animation, run_shuffle_session, stop_requested, TerminalSession,
 };
 use clap::Parser;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
@@ -18,9 +20,16 @@ use ratatui::{
     Frame,
 };
 use std::{
-    io::{self, IsTerminal, Write},
+    io::{self, IsTerminal},
     time::{Duration, Instant},
 };
+
+/// Smallest terminal the studio picker layout is designed for (header 3 + list/preview 10 +
+/// footer 2 rows). Below this a centered "terminal too small" notice is drawn instead.
+pub const MIN_STUDIO_COLS: u16 = 40;
+pub const MIN_STUDIO_ROWS: u16 = 15;
+/// Allowed `--fps` range.
+pub const FPS_RANGE: std::ops::RangeInclusive<u32> = 1..=240;
 
 #[derive(Parser, Debug)]
 #[command(about = "60 FPS ANSI & Ratatui terminal animations bundle.")]
@@ -29,22 +38,22 @@ struct CliArgs {
     slug: Option<String>,
 
     /// List all bundled animations and exit
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["slug", "random", "shuffle", "duration", "interval"])]
     list: bool,
 
     /// Play a randomly selected animation
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["slug", "shuffle", "interval"])]
     random: bool,
 
     /// Cycle through all animations automatically (n/p to skip, q/Esc to quit)
-    #[arg(long)]
+    #[arg(long, conflicts_with = "slug")]
     shuffle: bool,
 
     /// Seconds per animation in --shuffle mode
-    #[arg(long, default_value_t = 15.0)]
+    #[arg(long, default_value_t = 15.0, requires = "shuffle")]
     interval: f64,
 
-    /// Target frame rate
+    /// Target frame rate (clamped to 1..=240)
     #[arg(long, default_value_t = 60)]
     fps: u32,
 
@@ -182,6 +191,16 @@ pub struct StudioState<'a> {
     pub last_dt: f64,
     pub fps_estimate: f64,
     pub render_ms: f64,
+    /// Persistent list scroll state (absolute offset and selection into `filtered`).
+    pub list_state: ListState,
+    /// Error from the last failed animation build or shuffle, shown in place of the preview.
+    pub build_error: Option<AnimError>,
+    /// Lowercased `slug \u{1} title \u{1} description \u{1} modality` per entry.
+    haystacks: Vec<String>,
+    tab_full: Vec<Line<'static>>,
+    tab_compact: Vec<Line<'static>>,
+    /// `(ptr, len)` of `entries` the caches above were built from.
+    cache_key: (usize, usize),
 }
 
 impl<'a> StudioState<'a> {
@@ -225,9 +244,78 @@ impl<'a> StudioState<'a> {
             last_dt: 1.0 / 60.0,
             fps_estimate: 60.0,
             render_ms: 0.0,
+            list_state: ListState::default(),
+            build_error: None,
+            haystacks: Vec::new(),
+            tab_full: Vec::new(),
+            tab_compact: Vec::new(),
+            cache_key: (0, usize::MAX),
         };
+        state.ensure_caches();
         state.rebuild_active_anim();
         state
+    }
+
+    /// Rebuild entry-derived caches (search haystacks, bundle counts / tab labels) if
+    /// `entries` changed since they were built.
+    pub fn ensure_caches(&mut self) {
+        let key = (self.entries.as_ptr() as usize, self.entries.len());
+        if key == self.cache_key {
+            return;
+        }
+        self.cache_key = key;
+        self.bundle_tabs.clear();
+        for entry in self.entries {
+            if !entry.bundle.is_empty() && !self.bundle_tabs.contains(&entry.bundle) {
+                self.bundle_tabs.push(entry.bundle);
+            }
+        }
+        if self.palette_indices.len() != self.entries.len() {
+            self.palette_indices.resize(self.entries.len(), 0);
+        }
+        self.haystacks = self
+            .entries
+            .iter()
+            .map(|e| {
+                format!(
+                    "{}\u{1}{}\u{1}{}\u{1}{}",
+                    e.slug, e.title, e.description, e.modality
+                )
+                .to_lowercase()
+            })
+            .collect();
+        self.tab_full.clear();
+        self.tab_compact.clear();
+        if self.has_multi_bundle() {
+            let total = self.entries.len();
+            self.tab_full.push(Line::from(format!("All ({total})")));
+            self.tab_compact.push(Line::from(format!("All {total}")));
+            for &bundle in &self.bundle_tabs {
+                let count = self.entries.iter().filter(|e| e.bundle == bundle).count();
+                let label = capitalize_label(bundle);
+                self.tab_full.push(Line::from(format!("{label} ({count})")));
+                self.tab_compact
+                    .push(Line::from(format!("{label} {count}")));
+            }
+        }
+        if self.active_tab > self.bundle_tabs.len() {
+            self.active_tab = 0;
+        }
+    }
+
+    fn palette_index(&self, entry_idx: usize) -> usize {
+        self.palette_indices.get(entry_idx).copied().unwrap_or(0)
+    }
+
+    /// Name of the active palette of `entry_idx` ("" if the entry has no palettes).
+    pub fn palette_name(&self, entry_idx: usize) -> &'static str {
+        self.entries
+            .get(entry_idx)
+            .and_then(|m| {
+                let n = m.palettes.len().max(1);
+                m.palettes.get(self.palette_index(entry_idx) % n).copied()
+            })
+            .unwrap_or("")
     }
 
     pub fn has_multi_bundle(&self) -> bool {
@@ -235,32 +323,32 @@ impl<'a> StudioState<'a> {
     }
 
     pub fn recompute_filter(&mut self) {
+        self.ensure_caches();
         let q = self.search_query.to_lowercase();
         let prev_entry = self.selected_entry_idx();
         let active_bundle = self
             .active_tab
             .checked_sub(1)
             .and_then(|i| self.bundle_tabs.get(i).copied());
-        self.filtered = self
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| {
-                if let Some(bundle) = active_bundle {
-                    if e.bundle != bundle {
-                        return false;
+        let haystacks = &self.haystacks;
+        self.filtered.clear();
+        self.filtered.extend(
+            self.entries
+                .iter()
+                .enumerate()
+                .filter(|(i, e)| {
+                    if let Some(bundle) = active_bundle {
+                        if e.bundle != bundle {
+                            return false;
+                        }
                     }
-                }
-                if q.is_empty() {
-                    return true;
-                }
-                e.slug.to_lowercase().contains(&q)
-                    || e.title.to_lowercase().contains(&q)
-                    || e.description.to_lowercase().contains(&q)
-                    || e.modality.to_lowercase().contains(&q)
-            })
-            .map(|(i, _)| i)
-            .collect();
+                    q.is_empty() || haystacks.get(*i).is_some_and(|h| h.contains(&q))
+                })
+                .map(|(i, _)| i),
+        );
+        // Filter changed: restart scrolling from the top (the cursor is re-clamped into view
+        // on the next render).
+        *self.list_state.offset_mut() = 0;
 
         if let Some(prev) = prev_entry {
             if let Some(pos) = self.filtered.iter().position(|&idx| idx == prev) {
@@ -279,30 +367,53 @@ impl<'a> StudioState<'a> {
     }
 
     pub fn rebuild_active_anim(&mut self) {
-        if let Some(entry_idx) = self.selected_entry_idx() {
-            let meta = &self.entries[entry_idx];
-            let p_idx = self.palette_indices[entry_idx] % meta.palettes.len().max(1);
-            let pal = meta.palettes[p_idx];
-            if let Ok(anim) = (meta.build)(pal, &self.opts) {
-                self.active_anim = Some((entry_idx, p_idx, anim));
-                self.sim_time = 0.0;
+        if self.mode == StudioMode::Fullscreen {
+            // The old animation may have a Kitty image on screen: remove it before swapping.
+            if let Some(cleanup) = self.preview_surface.take_cleanup_if_dirty() {
+                crate::terminal::set_active_kitty_cleanup(cleanup);
             }
+            flush_active_kitty_cleanup();
+            self.preview_surface.clear_graphics_cleanup();
+            let _ = self.preview_surface.take_cleanup_if_dirty();
+        }
+        self.preview_surface.discard_graphics();
+        let selected = self
+            .selected_entry_idx()
+            .and_then(|i| self.entries.get(i).map(|m| (i, m)));
+        if let Some((entry_idx, meta)) = selected {
+            let p_idx = self.palette_index(entry_idx) % meta.palettes.len().max(1);
+            let pal = meta.palettes.get(p_idx).copied().unwrap_or("");
+            match (meta.build)(pal, &self.opts) {
+                Ok(anim) => {
+                    self.active_anim = Some((entry_idx, p_idx, anim));
+                    self.build_error = None;
+                }
+                Err(e) => {
+                    self.active_anim = None;
+                    self.build_error = Some(e);
+                }
+            }
+            self.sim_time = 0.0;
         } else {
             self.active_anim = None;
+            self.build_error = None;
         }
     }
 
     pub fn ensure_active_matches(&mut self) {
         match (self.selected_entry_idx(), &self.active_anim) {
             (Some(entry_idx), Some((cur_idx, cur_pal, _))) => {
-                let p_idx = self.palette_indices[entry_idx];
+                let p_idx = self.palette_index(entry_idx);
                 if *cur_idx != entry_idx || *cur_pal != p_idx {
                     self.rebuild_active_anim();
                 }
             }
             (Some(_), None) => self.rebuild_active_anim(),
-            (None, Some(_)) => self.active_anim = None,
-            (None, None) => {}
+            (None, Some(_)) => {
+                self.active_anim = None;
+                self.build_error = None;
+            }
+            (None, None) => self.build_error = None,
         }
     }
 
@@ -320,9 +431,14 @@ impl<'a> StudioState<'a> {
 
     pub fn cycle_palette(&mut self, delta: isize) {
         if let Some(entry_idx) = self.selected_entry_idx() {
-            let plen = self.entries[entry_idx].palettes.len().max(1) as isize;
-            let cur = self.palette_indices[entry_idx] as isize;
-            self.palette_indices[entry_idx] = (cur + delta).rem_euclid(plen) as usize;
+            let plen = self
+                .entries
+                .get(entry_idx)
+                .map_or(1, |m| m.palettes.len().max(1)) as isize;
+            let cur = self.palette_index(entry_idx) as isize;
+            if let Some(slot) = self.palette_indices.get_mut(entry_idx) {
+                *slot = (cur + delta).rem_euclid(plen) as usize;
+            }
             self.rebuild_active_anim();
         }
     }
@@ -336,6 +452,7 @@ impl<'a> StudioState<'a> {
     }
 
     pub fn render_studio(&mut self, frame: &mut Frame) {
+        self.ensure_caches();
         let area = frame.area();
         let step_dt = if self.paused {
             0.0
@@ -344,8 +461,9 @@ impl<'a> StudioState<'a> {
         };
         if self.mode == StudioMode::Fullscreen {
             self.preview_surface.is_preview = false;
+            // True terminal size (no phantom 20x8 minimum).
             self.preview_surface
-                .resize(area.width.max(20) as usize, area.height.max(8) as usize);
+                .resize(area.width.max(1) as usize, area.height.max(1) as usize);
             let t0 = Instant::now();
             if let Some((_, _, anim)) = &mut self.active_anim {
                 anim.render(&mut self.preview_surface, self.sim_time, step_dt);
@@ -354,19 +472,26 @@ impl<'a> StudioState<'a> {
             }
             self.render_ms = t0.elapsed().as_secs_f64() * 1000.0;
             frame.render_widget(SurfaceWidget::new(&self.preview_surface), area);
+            if self.active_anim.is_none() {
+                if let Some(err) = &self.build_error {
+                    draw_error_notice(frame, area, err);
+                }
+            }
 
             if self.show_hud {
                 if let Some(entry_idx) = self.selected_entry_idx() {
-                    let meta = &self.entries[entry_idx];
-                    let pal = meta.palettes[self.palette_indices[entry_idx]];
+                    let slug = self.entries.get(entry_idx).map_or("", |m| m.slug);
+                    let pal = self.palette_name(entry_idx);
                     let hud_txt = format!(
                         " {} · {} · {:.0}fps {} · [Esc/q] studio · [i] hud ",
-                        meta.slug,
+                        slug,
                         pal,
                         self.fps_estimate,
                         if self.paused { "PAUSED" } else { "LIVE" }
                     );
-                    let w = (hud_txt.chars().count() as u16 + 2).min(area.width);
+                    let w = (hud_txt.chars().count() as u16)
+                        .saturating_add(2)
+                        .min(area.width);
                     if w > 8 && area.height > 2 {
                         let hud_rect = Rect::new(area.x + area.width - w, area.y, w, 1);
                         frame.render_widget(Clear, hud_rect);
@@ -381,6 +506,14 @@ impl<'a> StudioState<'a> {
                         );
                     }
                 }
+            }
+            return;
+        }
+
+        if area.width < MIN_STUDIO_COLS || area.height < MIN_STUDIO_ROWS {
+            draw_too_small_notice(frame, area);
+            if self.show_help {
+                self.draw_help_modal(frame, area);
             }
             return;
         }
@@ -425,23 +558,9 @@ impl<'a> StudioState<'a> {
         let inner = block.inner(area);
         frame.render_widget(block, area);
 
-        let multi_bundle = self.has_multi_bundle();
-        let (full_titles, compact_titles): (Vec<Line<'static>>, Vec<Line<'static>>) =
-            if multi_bundle {
-                let mut full = Vec::with_capacity(self.bundle_tabs.len() + 1);
-                let mut compact = Vec::with_capacity(self.bundle_tabs.len() + 1);
-                full.push(Line::from(format!("All ({})", self.entries.len())));
-                compact.push(Line::from(format!("All {}", self.entries.len())));
-                for &bundle in &self.bundle_tabs {
-                    let count = self.entries.iter().filter(|e| e.bundle == bundle).count();
-                    let label = capitalize_label(bundle);
-                    full.push(Line::from(format!("{label} ({count})")));
-                    compact.push(Line::from(format!("{label} {count}")));
-                }
-                (full, compact)
-            } else {
-                (Vec::new(), Vec::new())
-            };
+        let multi_bundle = self.has_multi_bundle() && !self.tab_compact.is_empty();
+        let full_titles = &self.tab_full;
+        let compact_titles = &self.tab_compact;
 
         let status_txt = format!(
             "{:.0} FPS │ {:.1}ms {}",
@@ -455,22 +574,22 @@ impl<'a> StudioState<'a> {
 
         let tab_layout = if multi_bundle {
             let (start, end, use_compact) = select_tab_window(
-                &full_titles,
-                &compact_titles,
+                full_titles,
+                compact_titles,
                 self.active_tab,
                 avail_w as usize,
             );
             let source = if use_compact {
-                &compact_titles
+                compact_titles
             } else {
-                &full_titles
+                full_titles
             };
             let total = source.len();
             let has_left = start > 0;
             let has_right = end < total;
             let natural_w = tab_window_width(source, start, end, total) as u16;
             let left_width = natural_w.min(inner.width.saturating_sub(status_w));
-            let visible = source[start..end].to_vec();
+            let visible = source.get(start..end).unwrap_or_default().to_vec();
             let selected = self
                 .active_tab
                 .saturating_sub(start)
@@ -576,7 +695,7 @@ impl<'a> StudioState<'a> {
         frame.render_widget(status, chunks[2]);
     }
 
-    fn draw_sidebar(&self, frame: &mut Frame, area: Rect) {
+    fn draw_sidebar(&mut self, frame: &mut Frame, area: Rect) {
         let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
@@ -586,15 +705,33 @@ impl<'a> StudioState<'a> {
             ])
             .split(area);
 
-        // 1. Animation List
-        let num_w = self.filtered.len().max(1).to_string().len();
-        let items: Vec<ListItem> = self
-            .filtered
+        // 1. Animation List: persistent scroll offset, only the visible rows are built.
+        let visible_h = chunks[0].height.saturating_sub(2) as usize;
+        let len = self.filtered.len();
+        self.cursor = self.cursor.min(len.saturating_sub(1));
+        let mut offset = self.list_state.offset().min(len.saturating_sub(1));
+        if visible_h > 0 {
+            if self.cursor < offset {
+                offset = self.cursor;
+            } else if self.cursor >= offset + visible_h {
+                offset = self.cursor + 1 - visible_h;
+            }
+            // Don't leave empty rows at the bottom when the list could fill them.
+            offset = offset.min(len.saturating_sub(visible_h));
+        }
+        *self.list_state.offset_mut() = offset;
+        self.list_state
+            .select(if len == 0 { None } else { Some(self.cursor) });
+
+        let num_w = len.max(1).to_string().len();
+        let end = (offset + visible_h).min(len);
+        let items: Vec<ListItem> = self.filtered[offset.min(end)..end]
             .iter()
             .enumerate()
-            .map(|(row_i, &entry_idx)| {
-                let entry = &self.entries[entry_idx];
-                let pal = entry.palettes[self.palette_indices[entry_idx]];
+            .map(|(vis_i, &entry_idx)| {
+                let row_i = offset + vis_i;
+                let title = self.entries.get(entry_idx).map_or("", |e| e.title);
+                let pal = self.palette_name(entry_idx);
                 let is_sel = row_i == self.cursor;
                 let num_tag = format!("[{:>width$}] ", row_i + 1, width = num_w);
                 let line = Line::from(vec![
@@ -609,7 +746,7 @@ impl<'a> StudioState<'a> {
                         Style::default().fg(if is_sel { Color::Cyan } else { Color::DarkGray }),
                     ),
                     Span::styled(
-                        entry.title,
+                        title,
                         Style::default()
                             .fg(if is_sel { Color::White } else { Color::Gray })
                             .add_modifier(if is_sel {
@@ -629,7 +766,7 @@ impl<'a> StudioState<'a> {
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(Color::Blue))
             .title(Span::styled(
-                format!(" Animations ({}) ", self.filtered.len()),
+                format!(" Animations ({}) ", len),
                 Style::default()
                     .fg(Color::LightBlue)
                     .add_modifier(Modifier::BOLD),
@@ -638,11 +775,14 @@ impl<'a> StudioState<'a> {
             .block(list_block)
             .highlight_style(Style::default().add_modifier(Modifier::BOLD));
 
-        let mut list_state = ListState::default();
-        if !self.filtered.is_empty() {
-            list_state.select(Some(self.cursor));
-        }
-        frame.render_stateful_widget(list, chunks[0], &mut list_state);
+        // The items are already the visible window, so render them with a window-relative
+        // state (offset 0); the absolute state lives in `self.list_state`.
+        let mut window_state = ListState::default().with_selected(
+            self.cursor
+                .checked_sub(offset)
+                .filter(|&v| v < end - offset.min(end)),
+        );
+        frame.render_stateful_widget(list, chunks[0], &mut window_state);
 
         // 2. Palette Swatches Card
         let pal_block = Block::default()
@@ -658,9 +798,9 @@ impl<'a> StudioState<'a> {
         let pal_inner = pal_block.inner(chunks[1]);
         frame.render_widget(pal_block, chunks[1]);
 
-        if let Some(entry_idx) = self.selected_entry_idx() {
-            let entry = &self.entries[entry_idx];
-            let active_pal = self.palette_indices[entry_idx];
+        if let Some(entry) = self.selected_entry_idx().and_then(|i| self.entries.get(i)) {
+            let entry_idx = self.selected_entry_idx().unwrap_or(0);
+            let active_pal = self.palette_index(entry_idx) % entry.palettes.len().max(1);
             let cm = self.preview_surface.color_mode;
             let mut lines = Vec::new();
             for (pi, &pname) in entry.palettes.iter().enumerate() {
@@ -712,8 +852,7 @@ impl<'a> StudioState<'a> {
         let info_inner = info_block.inner(chunks[2]);
         frame.render_widget(info_block, chunks[2]);
 
-        if let Some(entry_idx) = self.selected_entry_idx() {
-            let entry = &self.entries[entry_idx];
+        if let Some(entry) = self.selected_entry_idx().and_then(|i| self.entries.get(i)) {
             let lines = vec![
                 Line::from(vec![
                     Span::styled("Mode: ", Style::default().fg(Color::DarkGray)),
@@ -758,9 +897,9 @@ impl<'a> StudioState<'a> {
 
     fn draw_preview(&mut self, frame: &mut Frame, area: Rect) {
         let title = if let Some(entry_idx) = self.selected_entry_idx() {
-            let entry = &self.entries[entry_idx];
-            let pal = entry.palettes[self.palette_indices[entry_idx]];
-            format!(" Live Preview — {} [{}] ", entry.title, pal)
+            let entry_title = self.entries.get(entry_idx).map_or("", |e| e.title);
+            let pal = self.palette_name(entry_idx);
+            format!(" Live Preview — {} [{}] ", entry_title, pal)
         } else {
             " Live Preview ".to_string()
         };
@@ -796,6 +935,11 @@ impl<'a> StudioState<'a> {
             self.render_ms = t0.elapsed().as_secs_f64() * 1000.0;
             frame.render_widget(SurfaceWidget::new(&self.preview_surface), inner);
         }
+        if self.active_anim.is_none() {
+            if let Some(err) = &self.build_error {
+                draw_error_notice(frame, inner, err);
+            }
+        }
     }
 
     fn draw_footer(&self, frame: &mut Frame, area: Rect) {
@@ -815,14 +959,18 @@ impl<'a> StudioState<'a> {
     }
 
     fn draw_help_modal(&self, frame: &mut Frame, area: Rect) {
-        let w = area.width.clamp(30, 68);
-        let h = area.height.clamp(10, 18);
+        if area.width < 10 || area.height < 4 {
+            return;
+        }
+        let w = area.width.min(68);
+        let h = area.height.min(18);
         let rect = Rect::new(
-            area.x + (area.width.saturating_sub(w)) / 2,
-            area.y + (area.height.saturating_sub(h)) / 2,
+            area.x + (area.width - w) / 2,
+            area.y + (area.height - h) / 2,
             w,
             h,
-        );
+        )
+        .intersection(area);
         frame.render_widget(Clear, rect);
         let block = Block::default()
             .borders(Borders::ALL)
@@ -861,6 +1009,51 @@ impl<'a> StudioState<'a> {
     }
 }
 
+/// Centered red error text (no background) inside `area`.
+fn draw_error_notice(frame: &mut Frame, area: Rect, err: &AnimError) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let text = format!("Failed to start animation: {err}");
+    let w = area.width;
+    let lines_needed = (text.chars().count() as u16).div_ceil(w.max(1)).max(1);
+    let h = lines_needed.min(area.height);
+    let rect = Rect::new(area.x, area.y + (area.height - h) / 2, w, h).intersection(area);
+    frame.render_widget(Clear, rect);
+    frame.render_widget(
+        Paragraph::new(text)
+            .style(Style::default().fg(Color::LightRed))
+            .alignment(ratatui::layout::Alignment::Center)
+            .wrap(Wrap { trim: true }),
+        rect,
+    );
+}
+
+/// Centered notice used when the terminal is below [`MIN_STUDIO_COLS`]x[`MIN_STUDIO_ROWS`].
+fn draw_too_small_notice(frame: &mut Frame, area: Rect) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let lines = [
+        Line::from(Span::styled(
+            "Terminal too small",
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        )),
+        Line::from(format!(
+            "{}x{} (need {}x{})",
+            area.width, area.height, MIN_STUDIO_COLS, MIN_STUDIO_ROWS
+        )),
+    ];
+    let h = (lines.len() as u16).min(area.height);
+    let rect = Rect::new(area.x, area.y + (area.height - h) / 2, area.width, h);
+    frame.render_widget(
+        Paragraph::new(lines.to_vec()).alignment(ratatui::layout::Alignment::Center),
+        rect,
+    );
+}
+
 fn run_tui_studio(
     session: &mut TerminalSession,
     title: &str,
@@ -880,6 +1073,9 @@ fn run_tui_studio(
         if stop_requested() {
             return Ok(());
         }
+        if session.handle_suspend_resume()? {
+            state.preview_surface.invalidate();
+        }
 
         let now = Instant::now();
         let dt = (now - last_tick).as_secs_f64().min(0.1);
@@ -889,17 +1085,18 @@ fn run_tui_studio(
             state.sim_time += dt * state.speed;
         }
 
+        // Single size query per frame (cached for ratatui's autoresize).
+        let _ = session.query_size();
         session.terminal.draw(|frame| state.render_studio(frame))?;
-        let graphics = if state.mode == StudioMode::Fullscreen {
+        if state.mode == StudioMode::Fullscreen {
             if let Some(cleanup) = state.preview_surface.take_cleanup_if_dirty() {
                 crate::terminal::set_active_kitty_cleanup(cleanup);
             }
-            state.preview_surface.take_graphics()
+            session.flush_frame(Some(&mut state.preview_surface))?;
         } else {
-            let _ = state.preview_surface.take_graphics();
-            Vec::new()
-        };
-        session.flush_frame(graphics)?;
+            state.preview_surface.discard_graphics();
+            session.flush_frame(None)?;
+        }
 
         fps_frames += 1;
         let fps_elapsed = fps_timer.elapsed().as_secs_f64();
@@ -920,9 +1117,25 @@ fn run_tui_studio(
             Duration::ZERO
         };
 
-        if event::poll(sleep_for)? {
-            while event::poll(Duration::ZERO)? {
-                if let Event::Key(key) = event::read()? {
+        let poll_ready = match event::poll(sleep_for) {
+            Ok(ready) => ready,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        if poll_ready {
+            loop {
+                match event::poll(Duration::ZERO) {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => break,
+                    Err(e) => return Err(e),
+                }
+                let ev = match event::read() {
+                    Ok(ev) => ev,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => break,
+                    Err(e) => return Err(e),
+                };
+                if let Event::Key(key) = ev {
                     if key.kind == KeyEventKind::Release {
                         continue;
                     }
@@ -930,6 +1143,10 @@ fn run_tui_studio(
                         && key.modifiers.contains(KeyModifiers::CONTROL)
                     {
                         return Ok(());
+                    }
+                    if is_suspend_key(key) {
+                        request_suspend();
+                        continue;
                     }
 
                     // Search bar input mode
@@ -947,7 +1164,7 @@ fn run_tui_studio(
                                 state.search_query.pop();
                                 state.recompute_filter();
                             }
-                            KeyCode::Char(c) => {
+                            KeyCode::Char(c) if !c.is_control() => {
                                 state.search_query.push(c);
                                 state.recompute_filter();
                             }
@@ -1031,36 +1248,54 @@ fn run_tui_studio(
                             }
                         }
                         KeyCode::Char('s') | KeyCode::Char('S') => {
-                            let subset: Vec<AnimationMeta> =
-                                state.filtered.iter().map(|&i| state.entries[i]).collect();
+                            let subset: Vec<AnimationMeta> = state
+                                .filtered
+                                .iter()
+                                .filter_map(|&i| state.entries.get(i).copied())
+                                .collect();
                             let _ = session.clear_screen();
-                            run_shuffle_session(
+                            let res = run_shuffle_session(
                                 session, &subset, fps, 15.0, None, None, &opts, false,
-                            )?;
+                            );
                             let _ = session.clear_screen();
                             state.rebuild_active_anim();
+                            match res {
+                                Ok(()) => {}
+                                Err(e) => match anim_error_of(&e) {
+                                    Some(ae) => {
+                                        state.build_error = Some(AnimError::LoadFailed(format!(
+                                            "shuffle stopped, no animation could start ({ae})"
+                                        )));
+                                        state.active_anim = None;
+                                    }
+                                    None => return Err(e),
+                                },
+                            }
                         }
                         KeyCode::Char('r') | KeyCode::Char('R') => {
-                            if !state.filtered.is_empty() {
-                                let mut rng = Rng64::from_entropy();
-                                let pick = state.filtered[rng.gen_index(state.filtered.len())];
-                                let meta = &state.entries[pick];
-                                if let Ok(mut anim) = (meta.build)(meta.default_palette(), &opts) {
-                                    let _ = session.clear_screen();
-                                    run_fullscreen_animation(
-                                        session,
-                                        anim.as_mut(),
-                                        fps,
-                                        None,
-                                        false,
-                                    )?;
-                                    let cleanup = take_active_kitty_cleanup();
-                                    if !cleanup.is_empty() {
-                                        let mut out = io::stdout().lock();
-                                        let _ = out.write_all(&cleanup);
-                                        let _ = out.flush();
+                            let mut rng = Rng64::from_entropy();
+                            let pick = state
+                                .filtered
+                                .get(rng.gen_index(state.filtered.len()))
+                                .and_then(|&i| state.entries.get(i));
+                            if let Some(meta) = pick {
+                                match (meta.build)(meta.default_palette(), &opts) {
+                                    Ok(mut anim) => {
+                                        let _ = session.clear_screen();
+                                        run_fullscreen_animation(
+                                            session,
+                                            anim.as_mut(),
+                                            fps,
+                                            None,
+                                            false,
+                                        )?;
+                                        flush_active_kitty_cleanup();
+                                        let _ = session.clear_screen();
                                     }
-                                    let _ = session.clear_screen();
+                                    Err(e) => {
+                                        state.build_error = Some(e);
+                                        state.active_anim = None;
+                                    }
                                 }
                             }
                         }
@@ -1092,20 +1327,54 @@ fn run_tui_studio(
 }
 
 fn leave_fullscreen(state: &mut StudioState<'_>, session: &mut TerminalSession) -> io::Result<()> {
-    let cleanup = take_active_kitty_cleanup();
-    if !cleanup.is_empty() {
-        let mut out = io::stdout().lock();
-        let _ = out.write_all(&cleanup);
-        let _ = out.flush();
-    }
+    flush_active_kitty_cleanup();
     state.preview_surface.clear_graphics_cleanup();
     state.mode = StudioMode::Picker;
     session.clear_screen()
 }
 
+/// Map the result of a terminal session to an exit code, reporting errors on stderr. Must be
+/// called after the session was dropped (terminal restored) so the message is visible.
+fn report_session_result(res: io::Result<()>) -> i32 {
+    match res {
+        Ok(()) => 0,
+        Err(e) => {
+            if let Some(ae) = anim_error_of(&e) {
+                eprintln!("No animation could be started: {ae}");
+                2
+            } else {
+                eprintln!("Terminal error: {e}");
+                1
+            }
+        }
+    }
+}
+
+fn run_in_session(f: impl FnOnce(&mut TerminalSession) -> io::Result<()>) -> i32 {
+    let res = match TerminalSession::enter() {
+        Ok(mut session) => {
+            let r = f(&mut session);
+            drop(session);
+            r
+        }
+        Err(e) => Err(e),
+    };
+    report_session_result(res)
+}
+
 pub fn run_cli(title: &str, entries: &[AnimationMeta]) -> i32 {
     let args = CliArgs::parse();
-    let fps = args.fps.max(1);
+    let fps = args.fps.clamp(*FPS_RANGE.start(), *FPS_RANGE.end());
+    if let Some(d) = args.duration {
+        if !d.is_finite() || d < 0.0 {
+            eprintln!("--duration must be a finite, non-negative number of seconds");
+            return 2;
+        }
+    }
+    if !args.interval.is_finite() || args.interval <= 0.0 {
+        eprintln!("--interval must be a finite, positive number of seconds");
+        return 2;
+    }
     let opts = AirflowOpts {
         model: args.model.clone(),
         render: args.render,
@@ -1119,74 +1388,59 @@ pub fn run_cli(title: &str, entries: &[AnimationMeta]) -> i32 {
     }
 
     if let Some(slug) = args.slug.as_deref() {
-        if !args.shuffle && !args.random {
-            let Some(meta) = entries.iter().find(|e| e.slug == slug) else {
-                let slugs: Vec<&str> = entries.iter().map(|e| e.slug).collect();
-                eprintln!(
-                    "Unknown animation {:?}. Choose from: {}",
-                    slug,
-                    slugs.join(", ")
-                );
-                return 2;
-            };
-            let pal = match args.palette.as_deref() {
-                Some(p) => {
-                    if !meta.palettes.contains(&p) {
-                        eprintln!(
-                            "Invalid palette {:?} for {:?}. Choose from: {}",
-                            p,
-                            meta.slug,
-                            meta.palettes.join(", ")
-                        );
-                        return 2;
-                    }
-                    p
-                }
-                None => meta.default_palette(),
-            };
-            if has_airflow_opts && meta.slug != "airflow" {
-                eprintln!("--model/--render/--up apply only to the airflow animation");
-                return 2;
-            }
-            let mut anim = match (meta.build)(pal, &opts) {
-                Ok(a) => a,
-                Err(e) => {
-                    eprintln!("{e}");
+        let Some(meta) = entries.iter().find(|e| e.slug == slug) else {
+            let slugs: Vec<&str> = entries.iter().map(|e| e.slug).collect();
+            eprintln!(
+                "Unknown animation {:?}. Choose from: {}",
+                slug,
+                slugs.join(", ")
+            );
+            return 2;
+        };
+        let pal = match args.palette.as_deref() {
+            Some(p) => {
+                if !meta.palettes.contains(&p) {
+                    eprintln!(
+                        "Invalid palette {:?} for {:?}. Choose from: {}",
+                        p,
+                        meta.slug,
+                        meta.palettes.join(", ")
+                    );
                     return 2;
                 }
-            };
-            let mut session = match TerminalSession::enter() {
-                Ok(s) => s,
-                Err(e) => {
-                    eprintln!("Terminal error: {e}");
-                    return 1;
-                }
-            };
-            let _ =
-                run_fullscreen_animation(&mut session, anim.as_mut(), fps, args.duration, false);
-            return 0;
+                p
+            }
+            None => meta.default_palette(),
+        };
+        if has_airflow_opts && meta.slug != "airflow" {
+            eprintln!("--model/--render/--up apply only to the airflow animation");
+            return 2;
         }
+        let mut anim = match (meta.build)(pal, &opts) {
+            Ok(a) => a,
+            Err(e) => {
+                eprintln!("{e}");
+                return 2;
+            }
+        };
+        return run_in_session(|session| {
+            run_fullscreen_animation(session, anim.as_mut(), fps, args.duration, false).map(|_| ())
+        });
     }
 
     if args.shuffle {
-        let mut session = match TerminalSession::enter() {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("Terminal error: {e}");
-                return 1;
-            }
-        };
-        let _ = run_shuffle_session(
-            &mut session,
-            entries,
-            fps,
-            args.interval,
-            args.duration,
-            args.palette.as_deref(),
-            &opts,
-            false,
-        );
-        return 0;
+        return run_in_session(|session| {
+            run_shuffle_session(
+                session,
+                entries,
+                fps,
+                args.interval,
+                args.duration,
+                args.palette.as_deref(),
+                &opts,
+                false,
+            )
+        });
     }
 
     if args.random {
@@ -1211,32 +1465,20 @@ pub fn run_cli(title: &str, entries: &[AnimationMeta]) -> i32 {
                 return 2;
             }
         };
-        let mut session = match TerminalSession::enter() {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("Terminal error: {e}");
-                return 1;
-            }
-        };
-        let _ = run_fullscreen_animation(&mut session, anim.as_mut(), fps, args.duration, false);
-        return 0;
+        return run_in_session(|session| {
+            run_fullscreen_animation(session, anim.as_mut(), fps, args.duration, false).map(|_| ())
+        });
     }
 
     if io::stdin().is_terminal() && io::stdout().is_terminal() {
-        let mut session = match TerminalSession::enter() {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("Terminal error: {e}");
-                return 1;
-            }
-        };
         let initial_slug = if has_airflow_opts {
             Some("airflow")
         } else {
             None
         };
-        let _ = run_tui_studio(&mut session, title, entries, fps, opts, initial_slug);
-        return 0;
+        return run_in_session(|session| {
+            run_tui_studio(session, title, entries, fps, opts, initial_slug)
+        });
     }
 
     println!("{}", format_list(title, entries));
@@ -1279,5 +1521,206 @@ mod tests {
             assert!(s <= active && active < e, "active {active} not in {s}..{e}");
             assert!(tab_window_width(&compact, s, e, compact.len()) <= 44);
         }
+    }
+
+    struct DummyAnim;
+    impl Animation for DummyAnim {
+        fn render(&mut self, surf: &mut Surface, _t: f64, _dt: f64) {
+            surf.clear_back(None);
+            surf.draw_text(0, 0, "ok", None, None, 0);
+        }
+    }
+
+    fn ok_build(_: &str, _: &AirflowOpts) -> Result<Box<dyn Animation>, AnimError> {
+        Ok(Box::new(DummyAnim))
+    }
+
+    fn err_build(_: &str, _: &AirflowOpts) -> Result<Box<dyn Animation>, AnimError> {
+        Err(AnimError::LoadFailed("bad model file".into()))
+    }
+
+    fn sample_meta(
+        slug: &'static str,
+        title: &'static str,
+        bundle: &'static str,
+        palettes: &'static [&'static str],
+        build: crate::animation::BuildAnimationFn,
+    ) -> AnimationMeta {
+        AnimationMeta {
+            slug,
+            title,
+            description: "sample description",
+            modality: "ASCII",
+            bundle,
+            palettes,
+            palette_swatches: &[],
+            controls_hint: "",
+            build,
+        }
+    }
+
+    fn render_to_string(state: &mut StudioState<'_>, w: u16, h: u16) -> String {
+        let backend = ratatui::backend::TestBackend::new(w, h);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|f| state.render_studio(f)).unwrap();
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect()
+    }
+
+    #[test]
+    fn help_modal_and_small_terminals_never_panic() {
+        let entries = [sample_meta("a", "Alpha", "b1", &["p1"], ok_build)];
+        let mut state = StudioState::new("Test", &entries, AirflowOpts::default(), None);
+        state.show_help = true;
+        for (w, h) in [
+            (1, 1),
+            (9, 3),
+            (10, 4),
+            (29, 24),
+            (80, 9),
+            (30, 10),
+            (80, 24),
+        ] {
+            let text = render_to_string(&mut state, w, h);
+            if w < 10 || h < 4 {
+                assert!(!text.contains("Shortcuts"), "should skip modal at {w}x{h}");
+            }
+            if w < MIN_STUDIO_COLS || h < MIN_STUDIO_ROWS {
+                // At 10x4..29x24 help modal may cover notice; without help notice must appear.
+                state.show_help = false;
+                let small_text = render_to_string(&mut state, w, h);
+                if w >= 18 && h >= 2 {
+                    assert!(
+                        small_text.contains("Terminal too small"),
+                        "missing small-terminal notice at {w}x{h}: {small_text:?}"
+                    );
+                }
+                state.show_help = true;
+            }
+        }
+    }
+
+    #[test]
+    fn fullscreen_uses_true_surface_size() {
+        let entries = [sample_meta("a", "Alpha", "b1", &["p1"], ok_build)];
+        let mut state = StudioState::new("Test", &entries, AirflowOpts::default(), None);
+        state.mode = StudioMode::Fullscreen;
+        let _ = render_to_string(&mut state, 10, 4);
+        assert_eq!(
+            (state.preview_surface.cols, state.preview_surface.rows),
+            (10, 4)
+        );
+    }
+
+    #[test]
+    fn persistent_list_state_scrolls_up_without_sticking() {
+        let entries: Vec<AnimationMeta> = (0..25)
+            .map(|_| sample_meta("a", "Alpha", "b1", &["p1"], ok_build))
+            .collect();
+        let mut state = StudioState::new("Test", &entries, AirflowOpts::default(), None);
+        // 80x24 -> outer[1] is 19 rows, list chunk is 6 rows -> 4 visible rows.
+        let _ = render_to_string(&mut state, 80, 24);
+        assert_eq!(state.list_state.offset(), 0);
+        // Move down to index 10 -> offset advances so 10 is visible at bottom of viewport.
+        for _ in 0..10 {
+            state.move_selection(1);
+            let _ = render_to_string(&mut state, 80, 24);
+        }
+        let off_at_10 = state.list_state.offset();
+        assert!(off_at_10 > 0);
+        // Move up by 1 -> offset must stay put (selection moves up inside viewport, not stuck).
+        state.move_selection(-1);
+        let _ = render_to_string(&mut state, 80, 24);
+        assert_eq!(state.list_state.offset(), off_at_10);
+        assert_eq!(state.list_state.selected(), Some(9));
+    }
+
+    #[test]
+    fn failed_build_clears_active_anim_and_renders_error() {
+        let entries = [
+            sample_meta("ok", "Good", "b1", &["p1"], ok_build),
+            sample_meta("bad", "Broken", "b1", &["p1"], err_build),
+        ];
+        let mut state = StudioState::new("Test", &entries, AirflowOpts::default(), None);
+        assert!(state.active_anim.is_some());
+        assert!(state.build_error.is_none());
+
+        state.move_selection(1);
+        assert!(state.active_anim.is_none());
+        assert!(state.build_error.is_some());
+
+        let picker_text = render_to_string(&mut state, 80, 24);
+        assert!(
+            picker_text.contains("bad model file"),
+            "missing error in picker preview: {picker_text}"
+        );
+
+        state.mode = StudioMode::Fullscreen;
+        let full_text = render_to_string(&mut state, 80, 24);
+        assert!(
+            full_text.contains("bad model file"),
+            "missing error in fullscreen: {full_text}"
+        );
+    }
+
+    #[test]
+    fn empty_palettes_do_not_panic() {
+        let entries = [sample_meta("empty", "EmptyPal", "b1", &[], ok_build)];
+        let mut state = StudioState::new("Test", &entries, AirflowOpts::default(), None);
+        state.cycle_palette(1);
+        let _ = render_to_string(&mut state, 80, 24);
+        state.mode = StudioMode::Fullscreen;
+        let _ = render_to_string(&mut state, 80, 24);
+    }
+
+    #[test]
+    fn fullscreen_swap_clears_kitty_cleanup() {
+        let entries = [
+            sample_meta("a", "Alpha", "b1", &["p1", "p2"], ok_build),
+            sample_meta("b", "Beta", "b1", &["p1"], ok_build),
+        ];
+        let mut state = StudioState::new("Test", &entries, AirflowOpts::default(), None);
+        state.mode = StudioMode::Fullscreen;
+        state.preview_surface.set_graphics_cleanup(b"");
+        state.preview_surface.set_graphics_cleanup(b"kitty-del");
+        // Clear pending kitty cleanup via fullscreen move_selection (M5)
+        state.move_selection(1);
+        assert!(state.preview_surface.graphics_cleanup().is_empty());
+        assert!(crate::terminal::take_active_kitty_cleanup().is_empty());
+    }
+
+    #[test]
+    fn precomputed_haystacks_filter_case_insensitively() {
+        let entries = [
+            sample_meta("alpha", "Fireworks", "b1", &["p1"], ok_build),
+            sample_meta("beta", "Ocean Wave", "b2", &["p1"], ok_build),
+        ];
+        let mut state = StudioState::new("Test", &entries, AirflowOpts::default(), None);
+        state.search_query = "OCEAN".into();
+        state.recompute_filter();
+        assert_eq!(state.filtered, vec![1]);
+    }
+
+    #[test]
+    fn cli_flag_conflicts_and_valid_combinations() {
+        assert!(CliArgs::try_parse_from(["bin"]).is_ok());
+        assert!(CliArgs::try_parse_from(["bin", "--list"]).is_ok());
+        assert!(CliArgs::try_parse_from(["bin", "matrix", "--fps", "9999"]).is_ok());
+        assert!(CliArgs::try_parse_from(["bin", "--random"]).is_ok());
+        assert!(CliArgs::try_parse_from(["bin", "--shuffle", "--interval", "5"]).is_ok());
+
+        // Conflicting flags must be rejected by clap.
+        assert!(CliArgs::try_parse_from(["bin", "--list", "--random"]).is_err());
+        assert!(CliArgs::try_parse_from(["bin", "--list", "--shuffle"]).is_err());
+        assert!(CliArgs::try_parse_from(["bin", "--list", "matrix"]).is_err());
+        assert!(CliArgs::try_parse_from(["bin", "--random", "--shuffle"]).is_err());
+        assert!(CliArgs::try_parse_from(["bin", "--random", "matrix"]).is_err());
+        assert!(CliArgs::try_parse_from(["bin", "--shuffle", "matrix"]).is_err());
+        assert!(CliArgs::try_parse_from(["bin", "--interval", "5"]).is_err());
     }
 }

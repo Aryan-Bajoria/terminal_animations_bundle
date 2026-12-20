@@ -1,4 +1,4 @@
-use crate::animation::{Animation, KeyAction};
+use crate::animation::{AirflowOpts, AnimError, Animation, AnimationMeta, KeyAction};
 use crate::math::Rng64;
 use crate::surface::{Surface, SurfaceWidget};
 use crossterm::{
@@ -12,18 +12,26 @@ use ratatui::{
     Terminal,
 };
 use std::{
+    cell::Cell as StdCell,
     io::{self, IsTerminal, Write},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex, Once,
     },
     time::{Duration, Instant},
 };
 
 static STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
+static SUSPEND_REQUESTED: AtomicBool = AtomicBool::new(false);
+static RESUMED: AtomicBool = AtomicBool::new(false);
 static SIGNAL_INIT: Once = Once::new();
 static PANIC_HOOK_INIT: Once = Once::new();
 static ACTIVE_KITTY_CLEANUP: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+/// Last queried window size packed as `cols | rows << 16 | xpx << 32 | ypx << 48` (0 = unknown).
+static LAST_WINDOW_SIZE: AtomicU64 = AtomicU64::new(0);
+
+const ENTER_SEQUENCES: &[u8] = b"\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[2J";
+const RESTORE_SEQUENCES: &[u8] = b"\x1b[?2026l\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l";
 
 #[cfg(unix)]
 extern "C" fn handle_stop_signal(_sig: libc::c_int) {
@@ -31,20 +39,74 @@ extern "C" fn handle_stop_signal(_sig: libc::c_int) {
 }
 
 #[cfg(unix)]
+extern "C" fn handle_tstp_signal(_sig: libc::c_int) {
+    SUSPEND_REQUESTED.store(true, Ordering::SeqCst);
+}
+
+#[cfg(unix)]
+extern "C" fn handle_cont_signal(_sig: libc::c_int) {
+    RESUMED.store(true, Ordering::SeqCst);
+}
+
+/// SIGINT/SIGTERM/SIGHUP/SIGQUIT request a clean exit (the session's Drop restores the
+/// terminal). SIGTSTP requests a suspend that the frame loop performs via
+/// [`TerminalSession::handle_suspend_resume`] (leave raw mode + alt screen, then SIGSTOP);
+/// SIGCONT re-enters raw mode + alt screen and forces a full redraw.
+#[cfg(unix)]
 pub fn install_signal_handlers() {
     SIGNAL_INIT.call_once(|| unsafe {
-        let mut sa: libc::sigaction = std::mem::zeroed();
-        sa.sa_sigaction = handle_stop_signal as *const () as libc::sighandler_t;
-        libc::sigemptyset(&mut sa.sa_mask);
-        sa.sa_flags = 0;
-        libc::sigaction(libc::SIGINT, &sa, std::ptr::null_mut());
-        libc::sigaction(libc::SIGTERM, &sa, std::ptr::null_mut());
+        let install = |sig: libc::c_int, handler: extern "C" fn(libc::c_int)| {
+            let mut sa: libc::sigaction = std::mem::zeroed();
+            sa.sa_sigaction = handler as *const () as libc::sighandler_t;
+            libc::sigemptyset(&mut sa.sa_mask);
+            sa.sa_flags = libc::SA_RESTART;
+            libc::sigaction(sig, &sa, std::ptr::null_mut());
+        };
+        for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT] {
+            install(sig, handle_stop_signal);
+        }
+        install(libc::SIGTSTP, handle_tstp_signal);
+        install(libc::SIGCONT, handle_cont_signal);
     });
 }
 
 #[cfg(not(unix))]
 pub fn install_signal_handlers() {
     SIGNAL_INIT.call_once(|| {});
+}
+
+/// Ask the frame loop to suspend the process (used for the Ctrl-Z key, which raw mode delivers
+/// as a key event instead of SIGTSTP).
+pub fn request_suspend() {
+    SUSPEND_REQUESTED.store(true, Ordering::SeqCst);
+}
+
+pub fn is_suspend_key(key: KeyEvent) -> bool {
+    cfg!(unix) && key.code == KeyCode::Char('z') && key.modifiers.contains(KeyModifiers::CONTROL)
+}
+
+/// Last window size seen by the runner (queried once per frame):
+/// `(cols, rows, pixel_width, pixel_height)`. Pixel values are 0 when the terminal does not
+/// report them. Lets animations avoid their own TIOCGWINSZ ioctl.
+pub fn last_window_size() -> Option<(u16, u16, u16, u16)> {
+    let v = LAST_WINDOW_SIZE.load(Ordering::Relaxed);
+    if v == 0 {
+        return None;
+    }
+    Some((
+        v as u16,
+        (v >> 16) as u16,
+        (v >> 32) as u16,
+        (v >> 48) as u16,
+    ))
+}
+
+fn store_window_size(ws: &WindowSize) {
+    let v = ws.columns_rows.width as u64
+        | (ws.columns_rows.height as u64) << 16
+        | (ws.pixels.width as u64) << 32
+        | (ws.pixels.height as u64) << 48;
+    LAST_WINDOW_SIZE.store(v, Ordering::Relaxed);
 }
 
 pub fn stop_requested() -> bool {
@@ -92,9 +154,12 @@ impl SyncFrameWriter {
         }
     }
 
-    pub fn set_pending_graphics(&self, graphics: Vec<u8>) {
+    /// Hand this frame's graphics payload to the writer by swapping buffers: `graphics` comes
+    /// back empty but with the capacity of the previously flushed payload (no allocation).
+    pub fn swap_pending_graphics(&self, graphics: &mut Vec<u8>) {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        guard.pending_graphics = graphics;
+        guard.pending_graphics.clear();
+        std::mem::swap(&mut guard.pending_graphics, graphics);
     }
 
     pub fn finish_frame(&self) -> io::Result<usize> {
@@ -145,7 +210,7 @@ fn write_restore_sequences() {
     let cleanup = take_active_kitty_cleanup();
     let mut payload = Vec::with_capacity(cleanup.len() + 48);
     payload.extend_from_slice(&cleanup);
-    payload.extend_from_slice(b"\x1b[?2026l\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l");
+    payload.extend_from_slice(RESTORE_SEQUENCES);
     let mut out = io::stdout().lock();
     let _ = out.write_all(&payload);
     let _ = out.flush();
@@ -178,78 +243,109 @@ fn query_fd_window_size() -> Option<WindowSize> {
     None
 }
 
-pub struct PtyAwareBackend(CrosstermBackend<SyncFrameWriter>);
+pub struct PtyAwareBackend {
+    inner: CrosstermBackend<SyncFrameWriter>,
+    /// Size cached by [`PtyAwareBackend::refresh_size`] (once per frame), so ratatui's
+    /// autoresize inside `Terminal::draw` does not issue more ioctls.
+    cached: StdCell<Option<WindowSize>>,
+}
+
+impl PtyAwareBackend {
+    fn query(&self) -> WindowSize {
+        if let Some(ws) = query_fd_window_size() {
+            return ws;
+        }
+        let columns_rows = self.fallback_size();
+        WindowSize {
+            columns_rows,
+            pixels: Size::default(),
+        }
+    }
+
+    fn fallback_size(&self) -> Size {
+        if let Ok(sz) = self.inner.size() {
+            if sz.width > 0 && sz.height > 0 {
+                return sz;
+            }
+        }
+        if let (Ok(cols), Ok(rows)) = (std::env::var("COLUMNS"), std::env::var("LINES")) {
+            if let (Ok(w), Ok(h)) = (cols.parse::<u16>(), rows.parse::<u16>()) {
+                if w > 0 && h > 0 {
+                    return Size {
+                        width: w,
+                        height: h,
+                    };
+                }
+            }
+        }
+        Size {
+            width: 80,
+            height: 24,
+        }
+    }
+
+    /// Query the terminal size once and cache it for this frame.
+    pub fn refresh_size(&self) -> Size {
+        let ws = self.query();
+        store_window_size(&ws);
+        self.cached.set(Some(ws));
+        ws.columns_rows
+    }
+}
 
 impl Backend for PtyAwareBackend {
     fn draw<'a, I>(&mut self, content: I) -> io::Result<()>
     where
         I: Iterator<Item = (u16, u16, &'a Cell)>,
     {
-        self.0.draw(content)
+        self.inner.draw(content)
     }
 
     fn append_lines(&mut self, n: u16) -> io::Result<()> {
-        self.0.append_lines(n)
+        self.inner.append_lines(n)
     }
 
     fn hide_cursor(&mut self) -> io::Result<()> {
-        self.0.hide_cursor()
+        self.inner.hide_cursor()
     }
 
     fn show_cursor(&mut self) -> io::Result<()> {
-        self.0.show_cursor()
+        self.inner.show_cursor()
     }
 
     fn get_cursor_position(&mut self) -> io::Result<Position> {
-        self.0.get_cursor_position()
+        self.inner.get_cursor_position()
     }
 
     fn set_cursor_position<P: Into<Position>>(&mut self, position: P) -> io::Result<()> {
-        self.0.set_cursor_position(position)
+        self.inner.set_cursor_position(position)
     }
 
     fn clear(&mut self) -> io::Result<()> {
-        self.0.clear()
+        self.inner.clear()
     }
 
     fn clear_region(&mut self, clear_type: BackendClearType) -> io::Result<()> {
-        self.0.clear_region(clear_type)
+        self.inner.clear_region(clear_type)
     }
 
     fn size(&self) -> io::Result<Size> {
-        if let Some(ws) = query_fd_window_size() {
+        if let Some(ws) = self.cached.get() {
             return Ok(ws.columns_rows);
         }
-        if let Ok(sz) = self.0.size() {
-            if sz.width > 0 && sz.height > 0 {
-                return Ok(sz);
-            }
-        }
-        if let (Ok(cols), Ok(rows)) = (std::env::var("COLUMNS"), std::env::var("LINES")) {
-            if let (Ok(w), Ok(h)) = (cols.parse::<u16>(), rows.parse::<u16>()) {
-                if w > 0 && h > 0 {
-                    return Ok(Size {
-                        width: w,
-                        height: h,
-                    });
-                }
-            }
-        }
-        Ok(Size {
-            width: 80,
-            height: 24,
-        })
+        Ok(self.refresh_size())
     }
 
     fn window_size(&mut self) -> io::Result<WindowSize> {
-        if let Some(ws) = query_fd_window_size() {
+        if let Some(ws) = self.cached.get() {
             return Ok(ws);
         }
-        self.0.window_size()
+        self.refresh_size();
+        Ok(self.cached.get().unwrap_or_else(|| self.query()))
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        Backend::flush(&mut self.0)
+        Backend::flush(&mut self.inner)
     }
 }
 
@@ -259,10 +355,24 @@ pub struct TerminalSession {
     raw_enabled: bool,
 }
 
+/// Disables raw mode on drop unless disarmed: protects the error paths of
+/// [`TerminalSession::enter`] before the session (and its Drop) exists.
+struct RawModeGuard(bool);
+
+impl Drop for RawModeGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            let _ = terminal::disable_raw_mode();
+        }
+    }
+}
+
 impl TerminalSession {
     pub fn enter() -> io::Result<Self> {
         install_signal_handlers();
         reset_stop_flag();
+        SUSPEND_REQUESTED.store(false, Ordering::SeqCst);
+        RESUMED.store(false, Ordering::SeqCst);
 
         PANIC_HOOK_INIT.call_once(|| {
             let default_hook = std::panic::take_hook();
@@ -273,24 +383,44 @@ impl TerminalSession {
             }));
         });
 
-        let raw_enabled = if io::stdin().is_terminal() {
+        let mut raw_guard = RawModeGuard(if io::stdin().is_terminal() {
             terminal::enable_raw_mode().is_ok()
         } else {
             false
-        };
+        });
 
-        {
+        let alt_result = (|| {
             let mut out = io::stdout().lock();
-            out.write_all(b"\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[2J")?;
-            out.flush()?;
+            out.write_all(ENTER_SEQUENCES)?;
+            out.flush()
+        })();
+        if let Err(e) = alt_result {
+            write_restore_sequences();
+            return Err(e);
         }
 
         let writer = SyncFrameWriter::new();
-        let backend = PtyAwareBackend(CrosstermBackend::new(writer.clone()));
-        let mut term = Terminal::new(backend)?;
-        term.clear()?;
-        // Discard initial Terminal::new/clear sequences from the diff buffer before first frame
+        let backend = PtyAwareBackend {
+            inner: CrosstermBackend::new(writer.clone()),
+            cached: StdCell::new(None),
+        };
+        let built = (|| {
+            let mut term = Terminal::new(backend)?;
+            term.clear()?;
+            Ok::<_, io::Error>(term)
+        })();
+        let term = match built {
+            Ok(t) => t,
+            Err(e) => {
+                write_restore_sequences();
+                return Err(e);
+            }
+        };
+        // Write the initial Terminal::new/clear sequences now, so the first real frame starts
+        // from a cleared screen and an empty diff buffer.
         let _ = writer.finish_frame();
+        let raw_enabled = raw_guard.0;
+        raw_guard.0 = false;
         Ok(Self {
             terminal: term,
             writer,
@@ -305,23 +435,56 @@ impl TerminalSession {
         self.terminal.clear()
     }
 
+    /// Query the real terminal size once (a single ioctl in the common case) and cache it for
+    /// ratatui's autoresize. Call once per frame. Never clamps: tiny terminals get tiny
+    /// surfaces (minimum 1x1).
     pub fn query_size(&self) -> (usize, usize) {
-        let area = self.terminal.size().unwrap_or_default();
-        (area.width.max(20) as usize, area.height.max(8) as usize)
+        let sz = self.terminal.backend().refresh_size();
+        (sz.width.max(1) as usize, sz.height.max(1) as usize)
     }
 
-    pub fn flush_frame(&mut self, graphics: Vec<u8>) -> io::Result<usize> {
-        self.writer.set_pending_graphics(graphics);
+    /// Flush the frame written by `Terminal::draw`, followed by `surface`'s graphics payload.
+    /// Buffers are swapped, not reallocated.
+    pub fn flush_frame(&mut self, surface: Option<&mut Surface>) -> io::Result<usize> {
+        if let Some(surface) = surface {
+            self.writer
+                .swap_pending_graphics(surface.graphics_buf_mut());
+        }
         self.writer.finish_frame()
     }
-}
 
-impl Drop for TerminalSession {
-    fn drop(&mut self) {
-        write_restore_sequences();
-        if self.raw_enabled {
-            let _ = terminal::disable_raw_mode();
+    /// Perform a pending SIGTSTP / Ctrl-Z suspend or a SIGCONT resume. Returns `true` when the
+    /// screen was re-entered and everything must be redrawn (callers should also
+    /// [`Surface::invalidate`] their surfaces so graphics are resent).
+    pub fn handle_suspend_resume(&mut self) -> io::Result<bool> {
+        let suspend = SUSPEND_REQUESTED.swap(false, Ordering::SeqCst);
+        let resumed = RESUMED.swap(false, Ordering::SeqCst);
+        if !suspend && !resumed {
+            return Ok(false);
         }
+        if suspend {
+            write_restore_sequences();
+            if self.raw_enabled {
+                let _ = terminal::disable_raw_mode();
+            }
+            #[cfg(unix)]
+            unsafe {
+                libc::raise(libc::SIGSTOP);
+            }
+            // Execution continues here after SIGCONT.
+            RESUMED.store(false, Ordering::SeqCst);
+        }
+        if self.raw_enabled {
+            let _ = terminal::enable_raw_mode();
+        }
+        {
+            let mut out = io::stdout().lock();
+            out.write_all(ENTER_SEQUENCES)?;
+            out.flush()?;
+        }
+        self.terminal.clear()?;
+        let _ = self.writer.finish_frame();
+        Ok(true)
     }
 }
 
@@ -358,7 +521,11 @@ pub fn run_fullscreen_animation(
 
     loop {
         if stop_requested() {
+            set_active_kitty_cleanup(surface.graphics_cleanup().to_vec());
             return Ok(LoopExit::Quit);
+        }
+        if session.handle_suspend_resume()? {
+            surface.invalidate();
         }
 
         let now = Instant::now();
@@ -372,6 +539,7 @@ pub fn run_fullscreen_animation(
         let dt = (now - prev).as_secs_f64().min(0.1);
         prev = now;
 
+        // Single size query per frame; ratatui's autoresize reuses the cached value.
         let (cols, rows) = session.query_size();
         if cols != surface.cols || rows != surface.rows {
             surface.resize(cols, rows);
@@ -382,13 +550,12 @@ pub fn run_fullscreen_animation(
         if let Some(cleanup) = surface.take_cleanup_if_dirty() {
             set_active_kitty_cleanup(cleanup);
         }
-        let graphics = surface.take_graphics();
 
         session.terminal.draw(|frame| {
             let area = frame.area();
             frame.render_widget(SurfaceWidget::new(&surface), area);
         })?;
-        session.flush_frame(graphics)?;
+        session.flush_frame(Some(&mut surface))?;
 
         next_deadline += frame_budget;
         let now_after = Instant::now();
@@ -401,47 +568,131 @@ pub fn run_fullscreen_animation(
             Duration::ZERO
         };
 
-        if event::poll(sleep_for)? {
-            while event::poll(Duration::ZERO)? {
-                match event::read()? {
-                    Event::Key(key) if key.kind != KeyEventKind::Release => {
-                        if key.code == KeyCode::Char('c')
-                            && key.modifiers.contains(KeyModifiers::CONTROL)
-                        {
-                            return Ok(LoopExit::Quit);
-                        }
-                        if shuffle_mode {
-                            match key.code {
-                                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Right => {
-                                    return Ok(LoopExit::Next);
-                                }
-                                KeyCode::Char('p') | KeyCode::Char('P') | KeyCode::Left => {
-                                    return Ok(LoopExit::Prev);
-                                }
-                                _ => {}
-                            }
-                        }
-                        if let Some(act) = anim.on_key(key) {
-                            match act {
-                                KeyAction::Quit => return Ok(LoopExit::Quit),
-                                KeyAction::Next => return Ok(LoopExit::Next),
-                                KeyAction::Prev => return Ok(LoopExit::Prev),
-                                KeyAction::Handled => continue,
-                            }
-                        }
-                        if is_quit_key(key) {
-                            return Ok(LoopExit::Quit);
-                        }
+        let poll_ready = match event::poll(sleep_for) {
+            Ok(ready) => ready,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        if poll_ready {
+            loop {
+                match event::poll(Duration::ZERO) {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => break,
+                    Err(e) => return Err(e),
+                }
+                let ev = match event::read() {
+                    Ok(ev) => ev,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => break,
+                    Err(e) => return Err(e),
+                };
+                // Resize events need no handling: the next frame's size query picks them up.
+                if let Event::Key(key) = ev {
+                    if key.kind == KeyEventKind::Release {
+                        continue;
                     }
-                    Event::Resize(w, h) => {
-                        surface.resize(w.max(20) as usize, h.max(8) as usize);
-                        let _ = session.terminal.clear();
+                    if key.code == KeyCode::Char('c')
+                        && key.modifiers.contains(KeyModifiers::CONTROL)
+                    {
+                        set_active_kitty_cleanup(surface.graphics_cleanup().to_vec());
+                        return Ok(LoopExit::Quit);
                     }
-                    _ => {}
+                    if is_suspend_key(key) {
+                        request_suspend();
+                        continue;
+                    }
+                    let exit = if shuffle_mode {
+                        match key.code {
+                            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Right => {
+                                Some(LoopExit::Next)
+                            }
+                            KeyCode::Char('p') | KeyCode::Char('P') | KeyCode::Left => {
+                                Some(LoopExit::Prev)
+                            }
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
+                    let exit = exit.or_else(|| match anim.on_key(key) {
+                        Some(KeyAction::Quit) => Some(LoopExit::Quit),
+                        Some(KeyAction::Next) => Some(LoopExit::Next),
+                        Some(KeyAction::Prev) => Some(LoopExit::Prev),
+                        Some(KeyAction::Handled) => None,
+                        None if is_quit_key(key) => Some(LoopExit::Quit),
+                        None => None,
+                    });
+                    if let Some(exit) = exit {
+                        set_active_kitty_cleanup(surface.graphics_cleanup().to_vec());
+                        return Ok(exit);
+                    }
                 }
             }
         }
     }
+}
+
+/// Write any pending Kitty cleanup bytes straight to stdout.
+pub fn flush_active_kitty_cleanup() {
+    let cleanup = take_active_kitty_cleanup();
+    if !cleanup.is_empty() {
+        let mut out = io::stdout().lock();
+        let _ = out.write_all(&cleanup);
+        let _ = out.flush();
+    }
+}
+
+/// Position in the shuffle order plus the animation built for it.
+pub type BuiltAnimation = (usize, Box<dyn Animation>);
+
+/// Build the first buildable animation starting at `order[start]`, trying each entry at most
+/// once. `abort` is polled between failed attempts (return `true` to stop). Returns the
+/// position in `order` that was built, or the last build error once every entry failed
+/// (`Ok(None)` when aborted).
+pub fn build_next_animation(
+    entries: &[AnimationMeta],
+    order: &[usize],
+    start: usize,
+    palette: Option<&str>,
+    opts: &AirflowOpts,
+    mut abort: impl FnMut() -> bool,
+) -> Result<Option<BuiltAnimation>, AnimError> {
+    let mut last_err = AnimError::LoadFailed("no animations to play".into());
+    for attempt in 0..order.len() {
+        let pos = (start + attempt) % order.len();
+        let Some(meta) = order.get(pos).and_then(|&i| entries.get(i)) else {
+            continue;
+        };
+        let chosen_pal = match palette {
+            Some(p) if meta.palettes.contains(&p) => p,
+            _ => meta.default_palette(),
+        };
+        match (meta.build)(chosen_pal, opts) {
+            Ok(anim) => return Ok(Some((pos, anim))),
+            Err(e) => {
+                last_err = AnimError::LoadFailed(format!("{}: {e}", meta.slug));
+                if abort() {
+                    return Ok(None);
+                }
+            }
+        }
+    }
+    Err(last_err)
+}
+
+/// Non-blocking check for quit input between shuffle build attempts.
+fn quit_input_pending() -> bool {
+    if stop_requested() {
+        return true;
+    }
+    while let Ok(true) = event::poll(Duration::ZERO) {
+        if let Ok(Event::Key(key)) = event::read() {
+            if key.kind != KeyEventKind::Release && is_quit_key(key) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -470,6 +721,7 @@ pub fn run_shuffle_session(
 
     let start = Instant::now();
     let mut idx = 0usize;
+    let mut forward = true;
 
     loop {
         if stop_requested() {
@@ -485,37 +737,128 @@ pub fn run_shuffle_session(
             interval
         };
 
-        let meta = &entries[order[idx]];
-        let chosen_pal = match palette {
-            Some(p) if meta.palettes.contains(&p) => p,
-            _ => meta.default_palette(),
+        // Skip failing entries (in the direction of travel) without spinning: every entry is
+        // tried at most once, input is polled between attempts, and if all fail the error is
+        // reported to the caller.
+        let built = if forward {
+            build_next_animation(entries, &order, idx, palette, opts, quit_input_pending)
+        } else {
+            let rev: Vec<usize> = (0..order.len())
+                .map(|k| order[(idx + order.len() - k) % order.len()])
+                .collect();
+            build_next_animation(entries, &rev, 0, palette, opts, quit_input_pending)
+                .map(|r| r.map(|(pos, a)| ((idx + order.len() - pos) % order.len(), a)))
         };
-        let mut anim = match (meta.build)(chosen_pal, opts) {
-            Ok(a) => a,
-            Err(_) => {
-                idx = (idx + 1) % order.len();
-                continue;
+        let mut anim = match built {
+            Ok(Some((pos, anim))) => {
+                idx = pos;
+                anim
             }
+            Ok(None) => break,
+            Err(e) => return Err(io::Error::other(e)),
         };
 
         let res = run_fullscreen_animation(session, anim.as_mut(), fps, Some(step_dur), true)?;
-        let cleanup = take_active_kitty_cleanup();
-        if !cleanup.is_empty() {
-            let mut out = io::stdout().lock();
-            let _ = out.write_all(&cleanup);
-            let _ = out.flush();
-        }
+        flush_active_kitty_cleanup();
         let _ = session.clear_screen();
 
         match res {
             LoopExit::Quit => break,
             LoopExit::Prev => {
                 idx = if idx == 0 { order.len() - 1 } else { idx - 1 };
+                forward = false;
             }
             LoopExit::Next | LoopExit::Duration => {
                 idx = (idx + 1) % order.len();
+                forward = true;
             }
         }
     }
     Ok(())
+}
+
+/// The [`AnimError`] wrapped in an I/O error returned by [`run_shuffle_session`], if any.
+pub fn anim_error_of(e: &io::Error) -> Option<&AnimError> {
+    e.get_ref()
+        .and_then(|inner| inner.downcast_ref::<AnimError>())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::surface::Surface;
+
+    struct Dummy;
+    impl Animation for Dummy {
+        fn render(&mut self, _surf: &mut Surface, _t: f64, _dt: f64) {}
+    }
+
+    fn ok_build(_: &str, _: &AirflowOpts) -> Result<Box<dyn Animation>, AnimError> {
+        Ok(Box::new(Dummy))
+    }
+    fn bad_build(_: &str, _: &AirflowOpts) -> Result<Box<dyn Animation>, AnimError> {
+        Err(AnimError::LoadFailed("boom".into()))
+    }
+
+    fn meta(slug: &'static str, build: crate::animation::BuildAnimationFn) -> AnimationMeta {
+        AnimationMeta {
+            slug,
+            title: slug,
+            description: "",
+            modality: "",
+            bundle: "",
+            palettes: &["a"],
+            palette_swatches: &[],
+            controls_hint: "",
+            build,
+        }
+    }
+
+    #[test]
+    fn shuffle_build_skips_failures_and_reports_when_all_fail() {
+        let entries = [
+            meta("x", bad_build),
+            meta("y", ok_build),
+            meta("z", bad_build),
+        ];
+        let order = [0, 1, 2];
+        let opts = AirflowOpts::default();
+        let mut polls = 0;
+        let r = build_next_animation(&entries, &order, 2, None, &opts, || {
+            polls += 1;
+            false
+        });
+        assert!(matches!(r, Ok(Some((1, _)))));
+        assert_eq!(polls, 2, "input polled between each failed attempt");
+
+        let all_bad = [meta("x", bad_build), meta("z", bad_build)];
+        let mut polls = 0;
+        let r = build_next_animation(&all_bad, &[0, 1], 0, None, &opts, || {
+            polls += 1;
+            false
+        });
+        assert!(matches!(r, Err(AnimError::LoadFailed(ref m)) if m.contains("boom")));
+        assert_eq!(polls, 2, "each entry tried exactly once");
+
+        let r = build_next_animation(&all_bad, &[0, 1], 0, None, &opts, || true);
+        assert!(matches!(r, Ok(None)), "abort stops immediately");
+
+        let err = io::Error::other(AnimError::LoadFailed("boom".into()));
+        assert!(anim_error_of(&err).is_some());
+    }
+
+    #[test]
+    fn window_size_packing_round_trips() {
+        store_window_size(&WindowSize {
+            columns_rows: Size {
+                width: 321,
+                height: 99,
+            },
+            pixels: Size {
+                width: 2560,
+                height: 1600,
+            },
+        });
+        assert_eq!(last_window_size(), Some((321, 99, 2560, 1600)));
+    }
 }

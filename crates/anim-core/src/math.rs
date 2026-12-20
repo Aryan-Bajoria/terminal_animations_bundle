@@ -117,16 +117,25 @@ pub fn hash2d(ix: i32, iy: i32, seed: i32) -> f64 {
 #[inline]
 #[must_use]
 pub fn value_noise2d(x: f64, y: f64, seed: i32) -> f64 {
-    let ix = x.floor() as i32;
-    let iy = y.floor() as i32;
-    let fx = x - ix as f64;
-    let fy = y - iy as f64;
+    if !x.is_finite() || !y.is_finite() {
+        return 0.5;
+    }
+    let flx = x.floor();
+    let fly = y.floor();
+    let fx = x - flx;
+    let fy = y - fly;
+    // Lattice coordinates wrap modulo 2^32 (bit-identical to `as i32` for |x| < 2^31), so the
+    // fractional part stays in [0, 1) and neighbours never overflow.
+    let ix = (flx.rem_euclid(4_294_967_296.0) as i64) as i32;
+    let iy = (fly.rem_euclid(4_294_967_296.0) as i64) as i32;
+    let ix1 = ix.wrapping_add(1);
+    let iy1 = iy.wrapping_add(1);
     let ux = fx * fx * (3.0 - 2.0 * fx);
     let uy = fy * fy * (3.0 - 2.0 * fy);
     let a = hash2d(ix, iy, seed);
-    let b = hash2d(ix + 1, iy, seed);
-    let c = hash2d(ix, iy + 1, seed);
-    let d = hash2d(ix + 1, iy + 1, seed);
+    let b = hash2d(ix1, iy, seed);
+    let c = hash2d(ix, iy1, seed);
+    let d = hash2d(ix1, iy1, seed);
     a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy
 }
 
@@ -167,6 +176,52 @@ impl Rng64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn value_noise_is_bounded_everywhere() {
+        for &x in &[
+            0.0,
+            0.3,
+            -0.3,
+            1e6,
+            2147483647.5,
+            2147483648.0,
+            -2147483648.5,
+            3e9,
+            -3e9,
+            1e15,
+            1e300,
+            -1e300,
+        ] {
+            for &y in &[0.0, 7.25, -1e12, 4.5e9] {
+                let v = value_noise2d(x, y, 7);
+                assert!((0.0..=1.0).contains(&v), "noise({x},{y}) = {v}");
+            }
+        }
+        for &bad in &[f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(value_noise2d(bad, 1.0, 3), 0.5);
+            assert_eq!(value_noise2d(1.0, bad, 3), 0.5);
+        }
+    }
+
+    #[test]
+    fn value_noise_unchanged_in_normal_range() {
+        // Same lattice as the old `x.floor() as i32` implementation for small inputs.
+        let x: f64 = 12.375;
+        let y: f64 = -3.5;
+        let ix = x.floor() as i32;
+        let iy = y.floor() as i32;
+        let fx = x - ix as f64;
+        let fy = y - iy as f64;
+        let ux = fx * fx * (3.0 - 2.0 * fx);
+        let uy = fy * fy * (3.0 - 2.0 * fy);
+        let a = hash2d(ix, iy, 1);
+        let b = hash2d(ix + 1, iy, 1);
+        let c = hash2d(ix, iy + 1, 1);
+        let d = hash2d(ix + 1, iy + 1, 1);
+        let old = a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+        assert_eq!(value_noise2d(x, y, 1), old);
+    }
 
     #[test]
     fn tick_small_t_matches_plain_cast() {
