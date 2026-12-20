@@ -203,6 +203,16 @@ pub struct StudioState<'a> {
     cache_key: (usize, usize),
 }
 
+pub const SPEED_MIN: f64 = 0.25;
+pub const SPEED_MAX: f64 = 2.5;
+pub const SPEED_STEP: f64 = 0.25;
+pub const SPEED_LEVELS: usize = 10;
+
+fn speed_bar(level: usize) -> (String, String) {
+    let filled = level.clamp(1, SPEED_LEVELS);
+    ("▓".repeat(filled), "░".repeat(SPEED_LEVELS - filled))
+}
+
 impl<'a> StudioState<'a> {
     pub fn new(
         title: &'a str,
@@ -451,6 +461,18 @@ impl<'a> StudioState<'a> {
         self.recompute_filter();
     }
 
+    /// Current discrete playback speed level in `1..=SPEED_LEVELS` (`0.25×`..`2.50×`).
+    pub fn speed_level(&self) -> usize {
+        ((self.speed / SPEED_STEP).round() as isize).clamp(1, SPEED_LEVELS as isize) as usize
+    }
+
+    /// Step playback speed by `delta_levels` (`-1` or `+1`), snapped to `SPEED_STEP`
+    /// and clamped to `SPEED_MIN..=SPEED_MAX`.
+    pub fn adjust_speed(&mut self, delta_levels: isize) {
+        let next = (self.speed_level() as isize + delta_levels).clamp(1, SPEED_LEVELS as isize);
+        self.speed = (next as f64 * SPEED_STEP).clamp(SPEED_MIN, SPEED_MAX);
+    }
+
     pub fn render_studio(&mut self, frame: &mut Frame) {
         self.ensure_caches();
         let area = frame.area();
@@ -482,10 +504,17 @@ impl<'a> StudioState<'a> {
                 if let Some(entry_idx) = self.selected_entry_idx() {
                     let slug = self.entries.get(entry_idx).map_or("", |m| m.slug);
                     let pal = self.palette_name(entry_idx);
+                    let lvl = self.speed_level();
+                    let (bar_on, bar_off) = speed_bar(lvl);
                     let hud_txt = format!(
-                        " {} · {} · {:.0}fps {} · [Esc/q] studio · [i] hud ",
+                        " {} · {} · {}{} {:.2}× ({}/{}) · {:.0}fps {} · [Esc/q] studio · [i] hud ",
                         slug,
                         pal,
+                        bar_on,
+                        bar_off,
+                        self.speed,
+                        lvl,
+                        SPEED_LEVELS,
                         self.fps_estimate,
                         if self.paused { "PAUSED" } else { "LIVE" }
                     );
@@ -853,19 +882,12 @@ impl<'a> StudioState<'a> {
         frame.render_widget(info_block, chunks[2]);
 
         if let Some(entry) = self.selected_entry_idx().and_then(|i| self.entries.get(i)) {
+            let lvl = self.speed_level();
+            let (bar_on, bar_off) = speed_bar(lvl);
             let lines = vec![
                 Line::from(vec![
                     Span::styled("Mode: ", Style::default().fg(Color::DarkGray)),
                     Span::styled(entry.modality, Style::default().fg(Color::Green)),
-                ]),
-                Line::from(vec![
-                    Span::styled("Speed: ", Style::default().fg(Color::DarkGray)),
-                    Span::styled(
-                        format!("{:.2}×", self.speed),
-                        Style::default()
-                            .fg(Color::Yellow)
-                            .add_modifier(Modifier::BOLD),
-                    ),
                     Span::styled("  State: ", Style::default().fg(Color::DarkGray)),
                     Span::styled(
                         if self.paused { "PAUSED" } else { "PLAYING" },
@@ -874,6 +896,26 @@ impl<'a> StudioState<'a> {
                         } else {
                             Color::LightGreen
                         }),
+                    ),
+                ]),
+                Line::from(vec![
+                    Span::styled("Speed: ", Style::default().fg(Color::DarkGray)),
+                    Span::styled(
+                        bar_on,
+                        Style::default()
+                            .fg(Color::Yellow)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(bar_off, Style::default().fg(Color::DarkGray)),
+                    Span::styled(
+                        format!(" {:.2}×", self.speed),
+                        Style::default()
+                            .fg(Color::Yellow)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(
+                        format!(" ({}/{})", lvl, SPEED_LEVELS),
+                        Style::default().fg(Color::Gray),
                     ),
                 ]),
                 Line::from(Span::styled(
@@ -992,7 +1034,7 @@ impl<'a> StudioState<'a> {
             Line::from("  /                 Filter animations by name/modality"),
             Line::from("  Enter / f         Toggle borderless Fullscreen mode"),
             Line::from("  Space             Pause / resume playback"),
-            Line::from("  - / +             Adjust playback speed (0.25x .. 2.5x)"),
+            Line::from("  - / +             Adjust playback speed (10 levels: 0.25× .. 2.50×)"),
             Line::from("  s / r             Shuffle all / Launch random animation"),
             Line::from("  i                 Toggle HUD in Fullscreen"),
             Line::from("  Esc / q           Back from Fullscreen, or Quit Studio"),
@@ -1214,6 +1256,8 @@ fn run_tui_studio(
                             }
                             KeyCode::Char('n') | KeyCode::Char('N') => state.move_selection(1),
                             KeyCode::Char('p') | KeyCode::Char('P') => state.cycle_palette(1),
+                            KeyCode::Char('-') | KeyCode::Char('_') => state.adjust_speed(-1),
+                            KeyCode::Char('+') | KeyCode::Char('=') => state.adjust_speed(1),
                             _ => {}
                         }
                         continue;
@@ -1235,12 +1279,8 @@ fn run_tui_studio(
                             state.cycle_palette(1)
                         }
                         KeyCode::Char(' ') => state.paused = !state.paused,
-                        KeyCode::Char('-') | KeyCode::Char('_') => {
-                            state.speed = (state.speed - 0.25).clamp(0.25, 2.5);
-                        }
-                        KeyCode::Char('+') | KeyCode::Char('=') => {
-                            state.speed = (state.speed + 0.25).clamp(0.25, 2.5);
-                        }
+                        KeyCode::Char('-') | KeyCode::Char('_') => state.adjust_speed(-1),
+                        KeyCode::Char('+') | KeyCode::Char('=') => state.adjust_speed(1),
                         KeyCode::Enter | KeyCode::Char('f') | KeyCode::Char('F') => {
                             if state.selected_entry_idx().is_some() {
                                 state.mode = StudioMode::Fullscreen;
@@ -1722,5 +1762,38 @@ mod tests {
         assert!(CliArgs::try_parse_from(["bin", "--random", "matrix"]).is_err());
         assert!(CliArgs::try_parse_from(["bin", "--shuffle", "matrix"]).is_err());
         assert!(CliArgs::try_parse_from(["bin", "--interval", "5"]).is_err());
+    }
+
+    #[test]
+    fn speed_level_meter_renders_in_picker_and_fullscreen() {
+        let entries = [sample_meta("a", "Alpha", "b1", &["p1"], ok_build)];
+        let mut state = StudioState::new("Test", &entries, AirflowOpts::default(), None);
+        assert_eq!(state.speed_level(), 4);
+
+        let picker = render_to_string(&mut state, 120, 30);
+        assert!(picker.contains("▓▓▓▓░░░░░░"), "missing speed bar in picker");
+        assert!(
+            picker.contains("1.00× (4/10)"),
+            "missing speed level in picker"
+        );
+
+        state.adjust_speed(10);
+        assert_eq!(state.speed_level(), SPEED_LEVELS);
+        assert!((state.speed - SPEED_MAX).abs() < 1e-9);
+
+        state.mode = StudioMode::Fullscreen;
+        let fs = render_to_string(&mut state, 120, 30);
+        assert!(
+            fs.contains("▓▓▓▓▓▓▓▓▓▓"),
+            "missing max speed bar in fullscreen"
+        );
+        assert!(
+            fs.contains("2.50× (10/10)"),
+            "missing max speed level in fullscreen"
+        );
+
+        state.adjust_speed(-20);
+        assert_eq!(state.speed_level(), 1);
+        assert!((state.speed - SPEED_MIN).abs() < 1e-9);
     }
 }
