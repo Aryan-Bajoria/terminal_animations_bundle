@@ -6,6 +6,46 @@ pub mod sand;
 pub mod warp;
 
 use anim_core::AnimationMeta;
+use std::time::{Duration, Instant};
+
+/// Wall-clock budget per frame for catch-up simulation steps (H4). Any debt left
+/// over is carried to the next frame instead of stalling this one.
+pub(crate) const SIM_STEP_BUDGET: Duration = Duration::from_millis(4);
+
+/// Steps always run per frame (when owed) so debt drains faster than the
+/// target grows (every sim runs at <= 28 steps/s, i.e. < 1 step per 60 Hz frame).
+const SIM_MIN_STEPS: u64 = 2;
+
+/// Runs `step` up to `steps` times, stopping early once [`SIM_STEP_BUDGET`] has
+/// elapsed (after at least [`SIM_MIN_STEPS`]). Returns the number of steps run.
+pub(crate) fn run_budgeted(steps: u64, mut step: impl FnMut()) -> u64 {
+    let start = Instant::now();
+    let mut done = 0;
+    while done < steps {
+        step();
+        done += 1;
+        if done >= SIM_MIN_STEPS && start.elapsed() >= SIM_STEP_BUDGET {
+            break;
+        }
+    }
+    done
+}
+
+/// Converts animation time to a simulation step target (`offset + floor(t*rate)`),
+/// treating negative/non-finite time as 0 and saturating instead of overflowing.
+pub(crate) fn sim_target(t: f64, rate: f64, offset: u64) -> u64 {
+    let steps = if !t.is_finite() || t <= 0.0 {
+        0.0
+    } else {
+        (t * rate).floor()
+    };
+    offset.saturating_add(steps as u64)
+}
+
+/// Deterministic seed mix for resyncing a simulation at an arbitrary step.
+pub(crate) fn resync_seed(base: u64, cols: usize, rows: usize, step: u64) -> u64 {
+    base ^ ((cols as u64) << 16) ^ (rows as u64) ^ step.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+}
 
 /// Deterministic 64-bit xorshift PRNG for reproducible time-driven simulations.
 #[derive(Clone, Copy)]
@@ -69,6 +109,7 @@ mod tests {
             slugs,
             vec!["dungeon", "warp", "polygon", "sand", "life", "defense"]
         );
+        assert_eq!(slugs.len(), animations().len());
         for m in &metas {
             assert_eq!(m.bundle, "gameplay");
             assert_eq!(m.palettes.len(), 3);
@@ -77,7 +118,7 @@ mod tests {
     }
 
     #[test]
-    fn all_six_pass_100x32_surface_audit() {
+    fn every_registered_animation_passes_100x32_surface_audit() {
         let metas = animations();
         let opts = AirflowOpts::default();
 
@@ -152,6 +193,89 @@ mod tests {
                     let mut surf = Surface::new(w, h);
                     anim.render(&mut surf, 0.0, 1.0 / 60.0);
                     anim.render(&mut surf, 1.0, 1.0 / 60.0);
+                }
+            }
+        }
+    }
+
+    /// M7/L17: every registered animation, every size 1..=60 x 1..=30, 2 frames each.
+    #[test]
+    fn size_sweep_panic_free() {
+        let metas = animations();
+        let opts = AirflowOpts::default();
+        for meta in &metas {
+            let mut anim = (meta.build)(meta.default_palette(), &opts).unwrap();
+            let mut surf = Surface::new(1, 1);
+            for cols in 1..=60 {
+                for rows in 1..=30 {
+                    surf.resize(cols, rows);
+                    anim.render(&mut surf, 0.0, 1.0 / 60.0);
+                    anim.render(&mut surf, 1.25, 1.0 / 60.0);
+                }
+            }
+        }
+    }
+
+    /// M3/M7: huge surfaces and huge/odd times must not panic (debug overflow checks).
+    #[test]
+    fn large_surface_and_extreme_times_panic_free() {
+        let metas = animations();
+        let opts = AirflowOpts::default();
+        for meta in &metas {
+            for &(w, h) in &[(500usize, 150usize), (80, 24)] {
+                let mut anim = (meta.build)(meta.default_palette(), &opts).unwrap();
+                let mut surf = Surface::new(w, h);
+                for t in [
+                    0.0,
+                    3600.0,
+                    1e7,
+                    1e7 + 1.0 / 60.0,
+                    0.5,
+                    f64::NAN,
+                    f64::INFINITY,
+                ] {
+                    anim.render(&mut surf, t, 1.0 / 60.0);
+                    assert!(
+                        surf.cells
+                            .iter()
+                            .all(|c| c.glyph != '\u{2580}' && c.bg.is_none()),
+                        "{} emitted bg or U+2580 at {}x{} t={}",
+                        meta.slug,
+                        w,
+                        h,
+                        t
+                    );
+                }
+            }
+        }
+    }
+
+    /// H4: after running a while, a resize must not trigger a catch-up stall.
+    #[test]
+    fn resize_after_run_stays_within_frame_budget() {
+        let metas = animations();
+        let opts = AirflowOpts::default();
+        for meta in &metas {
+            let mut anim = (meta.build)(meta.default_palette(), &opts).unwrap();
+            let mut surf = Surface::new(80, 24);
+            let mut t = 0.0;
+            while t <= 600.0 {
+                anim.render(&mut surf, t, 0.5);
+                t += 0.5;
+            }
+            surf.resize(200, 60);
+            for k in 0..10 {
+                let start = std::time::Instant::now();
+                anim.render(&mut surf, 600.0 + k as f64 / 60.0, 1.0 / 60.0);
+                let ms = start.elapsed().as_secs_f64() * 1000.0;
+                if !cfg!(debug_assertions) {
+                    assert!(
+                        ms < 8.0,
+                        "{} frame {} after resize took {:.2} ms",
+                        meta.slug,
+                        k,
+                        ms
+                    );
                 }
             }
         }

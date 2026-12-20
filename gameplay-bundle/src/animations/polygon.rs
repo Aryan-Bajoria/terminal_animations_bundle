@@ -108,25 +108,66 @@ struct BounceResult {
 
 fn bounce_1d(start: f64, vel: f64, min_v: f64, max_v: f64, t: f64) -> BounceResult {
     let span = (max_v - min_v).max(0.5);
-    let raw = (start - min_v) + vel * t.max(0.0);
+    let t_safe = if t.is_finite() { t.max(0.0) } else { 0.0 };
+    let raw = (start - min_v) + vel * t_safe;
+    if !raw.is_finite() {
+        return BounceResult {
+            pos: start.clamp(min_v, max_v),
+            bounces: 0,
+            since_impact: 1.0,
+            hit_high: false,
+        };
+    }
     let period = (raw / span).floor() as i64;
-    let frac = raw - (period as f64) * span;
+    let frac = (raw - (period as f64) * span).clamp(0.0, span);
     let even = period.rem_euclid(2) == 0;
     let pos = if even { min_v + frac } else { max_v - frac };
     let since_impact = frac / vel.abs().max(0.01);
     let hit_high = !even;
     BounceResult {
         pos,
-        bounces: period.abs(),
+        bounces: period.unsigned_abs() as i64,
         since_impact,
         hit_high,
     }
 }
 
-fn rotate_point(p: [f64; 3], ax: f64, ay: f64, az: f64) -> [f64; 3] {
-    let (sx, cx) = ax.sin_cos();
-    let (sy, cy) = ay.sin_cos();
-    let (sz, cz) = az.sin_cos();
+/// Precomputed sin/cos of the three Euler angles (L1: once per polyhedron, not per vertex).
+#[derive(Clone, Copy)]
+struct Rotation {
+    sx: f64,
+    cx: f64,
+    sy: f64,
+    cy: f64,
+    sz: f64,
+    cz: f64,
+}
+
+impl Rotation {
+    fn new(ax: f64, ay: f64, az: f64) -> Self {
+        let (sx, cx) = ax.sin_cos();
+        let (sy, cy) = ay.sin_cos();
+        let (sz, cz) = az.sin_cos();
+        Self {
+            sx,
+            cx,
+            sy,
+            cy,
+            sz,
+            cz,
+        }
+    }
+}
+
+fn rotate_point(p: [f64; 3], rot: Rotation) -> [f64; 3] {
+    let Rotation {
+        sx,
+        cx,
+        sy,
+        cy,
+        sz,
+        cz,
+    } = rot;
 
     // Rotate X
     let y1 = p[1] * cx - p[2] * sx;
@@ -150,7 +191,6 @@ struct PolygonAnim {
     cols: usize,
     rows: usize,
     braille_masks: Vec<u8>,
-    cell_depth: Vec<f64>,
     cell_tier: Vec<u8>,
 }
 
@@ -164,7 +204,6 @@ impl PolygonAnim {
             cols: 0,
             rows: 0,
             braille_masks: Vec::new(),
-            cell_depth: Vec::new(),
             cell_tier: Vec::new(),
         }
     }
@@ -175,16 +214,14 @@ impl PolygonAnim {
             self.rows = rows;
             let len = cols * rows;
             self.braille_masks.resize(len, 0);
-            self.cell_depth.resize(len, -10.0);
             self.cell_tier.resize(len, 0);
         }
         self.braille_masks.fill(0);
-        self.cell_depth.fill(-10.0);
         self.cell_tier.fill(0);
     }
 
     #[inline]
-    fn plot_dot(&mut self, px: i32, py: i32, depth: f64, tier: u8) {
+    fn plot_dot(&mut self, px: i32, py: i32, tier: u8) {
         if px < 0 || py < 0 {
             return;
         }
@@ -196,17 +233,14 @@ impl PolygonAnim {
         let idx = cy * self.cols + cx;
         let bit = BRAILLE_BIT[(py % 4) as usize][(px % 2) as usize];
         self.braille_masks[idx] |= bit;
-        if depth > self.cell_depth[idx] {
-            self.cell_depth[idx] = depth;
-        }
         if tier > self.cell_tier[idx] {
             self.cell_tier[idx] = tier;
         }
     }
 
     fn draw_braille_line(&mut self, p0: (i32, i32, f64), p1: (i32, i32, f64), tier: u8) {
-        let (x0, y0, z0) = p0;
-        let (x1, y1, z1) = p1;
+        let (x0, y0, _) = p0;
+        let (x1, y1, _) = p1;
         let dx = (x1 - x0).abs();
         let dy = -(y1 - y0).abs();
         let sx = if x0 < x1 { 1 } else { -1 };
@@ -214,13 +248,10 @@ impl PolygonAnim {
         let mut err = dx + dy;
         let mut x = x0;
         let mut y = y0;
-        let steps = dx.max(-dy).max(1) as f64;
         let mut step = 0;
 
         loop {
-            let frac = (step as f64 / steps).clamp(0.0, 1.0);
-            let depth = z0 + (z1 - z0) * frac;
-            self.plot_dot(x, y, depth, tier);
+            self.plot_dot(x, y, tier);
             if x == x1 && y == y1 || step > 1000 {
                 break;
             }
@@ -256,8 +287,9 @@ impl PolygonAnim {
         let cy_dot = cy_cell * 4.0;
 
         let mut proj_cube = [(0i32, 0i32, 0.0f64); 8];
+        let cube_rot = Rotation::new(ax, ay, az);
         for (i, &v) in CUBE_VERTS.iter().enumerate() {
-            let r = rotate_point(v, ax, ay, az);
+            let r = rotate_point(v, cube_rot);
             let persp = cam_dist / (cam_dist - r[2]);
             let sx = (cx_dot + r[0] * radius_x_dots * 0.56 * persp).round() as i32;
             let sy = (cy_dot + r[1] * radius_y_dots * 0.56 * persp).round() as i32;
@@ -280,8 +312,9 @@ impl PolygonAnim {
 
         if draw_inner {
             let mut proj_dia = [(0i32, 0i32, 0.0f64); 6];
+            let dia_rot = Rotation::new(-ax * 1.2, ay * 1.4, az * 0.9);
             for (i, &v) in DIAMOND_VERTS.iter().enumerate() {
-                let r = rotate_point(v, -ax * 1.2, ay * 1.4, az * 0.9);
+                let r = rotate_point(v, dia_rot);
                 let persp = cam_dist / (cam_dist - r[2]);
                 let sx = (cx_dot + r[0] * radius_x_dots * 0.42 * persp).round() as i32;
                 let sy = (cy_dot + r[1] * radius_y_dots * 0.42 * persp).round() as i32;
@@ -326,7 +359,7 @@ impl Animation for PolygonAnim {
         let bx = bounce_1d(start_x, vx, min_x, max_x, t);
         let by = bounce_1d(start_y, vy, min_y, max_y, t);
 
-        let total_bounces = (bx.bounces + by.bounces) as usize;
+        let total_bounces = (bx.bounces as u64).wrapping_add(by.bounces as u64) as usize;
         let color_idx = total_bounces % self.cycle_colors.len();
         let active_col = self.cycle_colors[color_idx];
         let prev_col =

@@ -3,7 +3,12 @@ use anim_core::{
     ATTR_DIM, ATTR_NORMAL,
 };
 
-use super::SeededRng;
+use super::{run_budgeted, sim_target, SeededRng};
+
+/// Steps per emitter cycle: the field is cleared and reseeded every cycle.
+const SAND_CYCLE: u64 = 560;
+/// Max catch-up steps per frame before resyncing to the current cycle (H4).
+const SAND_CATCHUP_CAP: u64 = 600;
 
 pub const META: AnimationMeta = AnimationMeta {
     slug: "sand",
@@ -231,7 +236,7 @@ impl SandAnim {
 
     fn step_sim(&mut self) {
         self.sim_step += 1;
-        if self.sim_step.is_multiple_of(560) {
+        if self.sim_step.is_multiple_of(SAND_CYCLE) {
             let w = self.cols;
             let h = self.rows;
             let step_keep = self.sim_step;
@@ -468,14 +473,20 @@ impl Animation for SandAnim {
             self.reset_sim(surf.cols, surf.rows);
         }
 
-        let target_step = 4 + (t.max(0.0) * 28.0).floor() as u64;
+        let target_step = sim_target(t, 28.0, 4);
         if target_step < self.sim_step {
             self.reset_sim(surf.cols, surf.rows);
         }
-        let catchup = (target_step - self.sim_step).min(600);
-        for _ in 0..catchup {
-            self.step_sim();
+        if target_step - self.sim_step > SAND_CATCHUP_CAP {
+            // H4: the field is reseeded every SAND_CYCLE steps with a size-derived
+            // seed, so jumping to the start of the current cycle is exactly the
+            // state a full replay would reach there. Only the remainder is stepped.
+            let cycle_start = target_step - target_step % SAND_CYCLE;
+            self.reset_sim(surf.cols, surf.rows);
+            self.sim_step = cycle_start;
         }
+        let catchup = (target_step - self.sim_step).min(SAND_CATCHUP_CAP);
+        run_budgeted(catchup, || self.step_sim());
 
         // Draw top emitter nozzles at row 0
         let w = self.cols as i32;

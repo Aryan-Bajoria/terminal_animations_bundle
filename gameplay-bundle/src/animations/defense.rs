@@ -1,9 +1,25 @@
 use anim_core::{
-    build_oklab_lut, hash2d, lerp_rgb, AirflowOpts, AnimError, Animation, AnimationMeta, Rgb,
+    build_oklab_lut, hash2d, lerp_rgb, tick, AirflowOpts, AnimError, Animation, AnimationMeta, Rgb,
     Surface, ATTR_BOLD, ATTR_DIM, ATTR_NORMAL,
 };
 
-use super::SeededRng;
+use super::{run_budgeted, sim_target, SeededRng};
+
+/// Max catch-up steps per frame before resyncing (H4-style).
+const DEFENSE_CATCHUP_CAP: u64 = 480;
+/// Steps replayed after a resync so the first creeps of the wave are on the road.
+const DEFENSE_WARMUP: u64 = 60;
+/// M13: creep hp stops growing at this value so the fixed turret DPS stays relevant.
+const CREEP_MAX_HP: i32 = 8;
+/// M13: after this many waves the campaign restarts at wave 1 (score is kept).
+const WAVES_PER_CAMPAIGN: u32 = 24;
+
+/// Precomputed (per layout) static terrain glyph codes, see `terrain_glyph` (L1).
+const TERRAIN_NONE: u8 = 0;
+const TERRAIN_HWALL: u8 = 1;
+const TERRAIN_VWALL: u8 = 2;
+const TERRAIN_SHADE: u8 = 3;
+const TERRAIN_COMMA: u8 = 4;
 
 pub const META: AnimationMeta = AnimationMeta {
     slug: "defense",
@@ -114,6 +130,7 @@ struct DefenseAnim {
     rows: usize,
     path: Vec<(i32, i32)>,
     road_mask: Vec<bool>,
+    terrain: Vec<u8>,
     turrets: Vec<Turret>,
     creeps: Vec<Creep>,
     bolts: Vec<Bolt>,
@@ -146,6 +163,7 @@ impl DefenseAnim {
             rows: 0,
             path: Vec::with_capacity(256),
             road_mask: Vec::new(),
+            terrain: Vec::new(),
             turrets: Vec::with_capacity(10),
             creeps: Vec::with_capacity(32),
             bolts: Vec::with_capacity(48),
@@ -185,6 +203,57 @@ impl DefenseAnim {
         self.rng =
             SeededRng::from_seed(0x70FE_DEFE_45E1_88A1 ^ ((cols as u64) << 16) ^ (rows as u64));
         self.build_winding_path();
+        self.build_terrain();
+    }
+
+    /// M13: start a fresh campaign at wave 1 (after the base falls or after
+    /// `WAVES_PER_CAMPAIGN` waves). Layout and score are kept.
+    fn restart_campaign(&mut self) {
+        self.creeps.clear();
+        self.bolts.clear();
+        self.wave = 1;
+        self.wave_remaining = 9;
+        self.spawn_cd = 8;
+        self.base_hp = self.base_max_hp;
+        self.base_flash = 6;
+        if let Some(&(bx, by)) = self.path.last() {
+            for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                self.spawn_burst(bx + dx, by + dy, true);
+            }
+        }
+    }
+
+    /// L1: the terrain/border layer depends only on the road layout, so it is
+    /// computed once per (cols, rows) instead of 5 lookups + a hash per cell per frame.
+    fn build_terrain(&mut self) {
+        let len = self.cols * self.rows;
+        self.terrain.resize(len, TERRAIN_NONE);
+        self.terrain.fill(TERRAIN_NONE);
+        for y in 1..self.rows as i32 {
+            for x in 0..self.cols as i32 {
+                if self.is_road(x, y) {
+                    continue;
+                }
+                let n = self.is_road(x, y - 1);
+                let s = self.is_road(x, y + 1);
+                let e = self.is_road(x + 1, y);
+                let w = self.is_road(x - 1, y);
+                let code = if n || s {
+                    TERRAIN_HWALL
+                } else if e || w {
+                    TERRAIN_VWALL
+                } else if hash2d(x, y, 911) > 0.93 {
+                    if ((x + y) & 1) == 0 {
+                        TERRAIN_SHADE
+                    } else {
+                        TERRAIN_COMMA
+                    }
+                } else {
+                    TERRAIN_NONE
+                };
+                self.terrain[y as usize * self.cols + x as usize] = code;
+            }
+        }
     }
 
     fn push_segment(&mut self, x0: i32, y0: i32, x1: i32, y1: i32) {
@@ -314,7 +383,7 @@ impl DefenseAnim {
         // Spawn waves
         if self.wave_remaining > 0 {
             if self.spawn_cd == 0 {
-                let hp = 2 + (self.wave as i32 / 2);
+                let hp = (2 + (self.wave as i32 / 2)).min(CREEP_MAX_HP);
                 let speed = 0.52 + (self.wave as f64 * 0.03).min(0.25);
                 self.creeps.push(Creep {
                     progress: 0.0,
@@ -330,6 +399,10 @@ impl DefenseAnim {
                 self.spawn_cd -= 1;
             }
         } else if self.creeps.iter().all(|c| !c.alive) {
+            if self.wave >= WAVES_PER_CAMPAIGN {
+                self.restart_campaign();
+                return;
+            }
             self.wave += 1;
             self.wave_remaining = 8 + self.wave.min(8);
             self.spawn_cd = 8;
@@ -340,6 +413,7 @@ impl DefenseAnim {
 
         // Advance creeps along path
         let max_path = (self.path.len() - 1) as f64;
+        let mut base_lost = false;
         for c in &mut self.creeps {
             if !c.alive {
                 continue;
@@ -350,7 +424,8 @@ impl DefenseAnim {
             c.progress += c.speed;
             if c.progress >= max_path {
                 c.alive = false;
-                self.base_hp = (self.base_hp - 1).max(3);
+                self.base_hp -= 1;
+                base_lost |= self.base_hp <= 0;
                 self.base_flash = 4;
                 if let Some(&(bx, by)) = self.path.last() {
                     self.bursts.push(Burst {
@@ -361,6 +436,12 @@ impl DefenseAnim {
                     });
                 }
             }
+        }
+        if base_lost {
+            // M13: the base falls -> the campaign restarts instead of every creep
+            // leaking forever against a base pinned at 3 hp.
+            self.restart_campaign();
+            return;
         }
 
         // Turrets acquire nearest creep & fire pulsing projectiles
@@ -446,7 +527,7 @@ impl DefenseAnim {
                 self.spawn_burst(hx, hy, false);
                 if self.creeps[ci].hp <= 0 {
                     self.creeps[ci].alive = false;
-                    self.score += 20;
+                    self.score = self.score.saturating_add(20);
                 }
             }
         }
@@ -467,14 +548,19 @@ impl Animation for DefenseAnim {
             self.reset_sim(surf.cols, surf.rows);
         }
 
-        let target_step = 6 + (t.max(0.0) * 18.0).floor() as u64;
+        let target_step = sim_target(t, 18.0, 6);
         if target_step < self.sim_step {
             self.reset_sim(surf.cols, surf.rows);
         }
-        let catchup = (target_step - self.sim_step).min(480);
-        for _ in 0..catchup {
-            self.step_sim();
+        if target_step - self.sim_step > DEFENSE_CATCHUP_CAP {
+            // Skip the debt: restart the campaign a short warmup before the target.
+            self.restart_campaign();
+            self.base_flash = 0;
+            self.bursts.clear();
+            self.sim_step = target_step - DEFENSE_WARMUP;
         }
+        let catchup = (target_step - self.sim_step).min(DEFENSE_CATCHUP_CAP);
+        run_budgeted(catchup, || self.step_sim());
 
         // Row 0: Transparent Tactical HUD
         let hp_filled = ((self.base_hp * 6) / self.base_max_hp.max(1)).clamp(0, 6) as usize;
@@ -497,24 +583,18 @@ impl Animation for DefenseAnim {
         let hud_x = ((surf.cols as i32 - hud_str.chars().count() as i32) / 2).max(1);
         surf.draw_text(hud_x, 0, hud_str, Some(self.base_fg), None, ATTR_NORMAL);
 
-        // Layer 1: Subtle terrain texture & path borders
-        for y in 1..self.rows as i32 {
-            for x in 0..self.cols as i32 {
-                if self.is_road(x, y) {
-                    continue;
-                }
-                let n = self.is_road(x, y - 1);
-                let s = self.is_road(x, y + 1);
-                let e = self.is_road(x + 1, y);
-                let w = self.is_road(x - 1, y);
-                if n || s {
-                    surf.set_glyph(x, y, '─', Some(self.wall_fg), ATTR_DIM);
-                } else if e || w {
-                    surf.set_glyph(x, y, '│', Some(self.wall_fg), ATTR_DIM);
-                } else if hash2d(x, y, 911) > 0.93 {
-                    let ch = if ((x + y) & 1) == 0 { '░' } else { ',' };
-                    surf.set_glyph(x, y, ch, Some(self.terrain_fg), ATTR_DIM);
-                }
+        // Layer 1: Subtle terrain texture & path borders (precomputed per layout)
+        for y in 1..self.rows {
+            let row = &self.terrain[y * self.cols..(y + 1) * self.cols];
+            for (x, &code) in row.iter().enumerate() {
+                let (ch, fg) = match code {
+                    TERRAIN_HWALL => ('─', self.wall_fg),
+                    TERRAIN_VWALL => ('│', self.wall_fg),
+                    TERRAIN_SHADE => ('░', self.terrain_fg),
+                    TERRAIN_COMMA => (',', self.terrain_fg),
+                    _ => continue,
+                };
+                surf.set_glyph(x as i32, y as i32, ch, Some(fg), ATTR_DIM);
             }
         }
 
@@ -538,13 +618,14 @@ impl Animation for DefenseAnim {
         }
 
         // Layer 3: Automated turrets (T)
+        let pulse_tick = tick(t, 5.0);
         for tr in &self.turrets {
             let t_fg = if tr.flash > 0 {
                 self.bolt_lut[self.bolt_lut.len() - 1]
             } else {
                 self.turret_fg
             };
-            let pulse = ((t * 5.0) as i32 + tr.x) & 1 == 0;
+            let pulse = pulse_tick.wrapping_add(tr.x) & 1 == 0;
             let bracket_fg = lerp_rgb(
                 self.wall_fg,
                 self.turret_fg,
@@ -593,7 +674,7 @@ impl Animation for DefenseAnim {
         }
 
         // Layer 5: Pulsing turret projectiles
-        let pulse_idx = ((t * 16.0) as usize) % self.bolt_lut.len();
+        let pulse_idx = (tick(t, 16.0) as usize) % self.bolt_lut.len();
         let pulse_fg = self.bolt_lut[pulse_idx];
         for b in &self.bolts {
             if !b.active {
@@ -620,4 +701,41 @@ impl Animation for DefenseAnim {
 
 pub fn build(palette: &str, _opts: &AirflowOpts) -> Result<Box<dyn Animation>, AnimError> {
     Ok(Box::new(DefenseAnim::new(palette)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// M13: a 90-simulated-minute run must keep the score moving (it used to
+    /// freeze around minute 10 once creep hp outgrew the fixed turret DPS).
+    #[test]
+    fn long_run_keeps_score_changing() {
+        let mut anim = DefenseAnim::new("tactical");
+        anim.reset_sim(100, 32);
+        let steps_per_min = 18 * 60;
+        let mut last_score = anim.score;
+        let mut max_wave = 0;
+        for minute in 1..=90 {
+            for _ in 0..steps_per_min {
+                anim.step_sim();
+                max_wave = max_wave.max(anim.wave);
+            }
+            if minute % 5 == 0 {
+                assert_ne!(
+                    anim.score,
+                    last_score,
+                    "score frozen at {} during minutes {}..{} (wave {})",
+                    anim.score,
+                    minute - 5,
+                    minute,
+                    anim.wave
+                );
+                last_score = anim.score;
+            }
+            assert!(anim.creeps.iter().all(|c| c.max_hp <= CREEP_MAX_HP));
+            assert!(anim.base_hp > 0 && anim.base_hp <= anim.base_max_hp);
+        }
+        assert!(max_wave <= WAVES_PER_CAMPAIGN);
+    }
 }

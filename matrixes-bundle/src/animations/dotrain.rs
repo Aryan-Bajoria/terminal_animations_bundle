@@ -1,5 +1,5 @@
 use anim_core::{
-    braille_char, build_oklab_lut, hash2d, smoothstep, AirflowOpts, AnimError, Animation,
+    braille_char, build_oklab_lut, hash2d, smoothstep, tick, AirflowOpts, AnimError, Animation,
     AnimationMeta, Rgb, Surface, ATTR_BOLD, ATTR_DIM, ATTR_NORMAL, BRAILLE_BIT,
 };
 
@@ -156,7 +156,9 @@ impl BrailleRain {
     fn new(palette: &str) -> Self {
         let spec = palette_spec(palette);
         Self {
-            lut: build_oklab_lut(spec.ramp, 64),
+            // L6: 16 OKLab stops keep the 4-stop rain ramp smooth across 3..8-row
+            // trails while reducing per-frame SGR colour transitions.
+            lut: build_oklab_lut(spec.ramp, 16),
             head_fg: spec.head,
             ripple_fg: spec.ripple,
             cached_layout: None,
@@ -198,6 +200,7 @@ impl Animation for BrailleRain {
 
         // Waterfall drops + expanding sub-pixel ripples on floor impact
         // Iterate by index so we can mutate layout buffers without cloning drops
+        let taper_tick = tick(t, 16.0);
         let num_drops = layout.drops.len();
         for i in 0..num_drops {
             let d = layout.drops[i];
@@ -216,7 +219,7 @@ impl Animation for BrailleRain {
                 }
                 let norm = (1.0 - dist / d.trail_sub).clamp(0.0, 1.0);
                 // Taper trailing tail bits slightly for organic droplet separation
-                if norm < 0.30 && hash2d(d.sx, sy, (t * 16.0) as i32) > norm * 2.8 {
+                if norm < 0.30 && hash2d(d.sx, sy, taper_tick) > norm * 2.8 {
                     continue;
                 }
                 let is_head = dist < 2.2;

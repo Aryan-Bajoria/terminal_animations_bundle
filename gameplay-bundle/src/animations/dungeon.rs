@@ -1,9 +1,21 @@
 use anim_core::{
-    build_oklab_lut, lerp_rgb, smoothstep, AirflowOpts, AnimError, Animation, AnimationMeta, Rgb,
-    Surface, ATTR_BOLD, ATTR_DIM, ATTR_NORMAL,
+    build_oklab_lut, lerp_rgb, smoothstep, tick, AirflowOpts, AnimError, Animation, AnimationMeta,
+    Rgb, Surface, ATTR_BOLD, ATTR_DIM, ATTR_NORMAL,
 };
 
-use super::SeededRng;
+use super::{resync_seed, run_budgeted, sim_target, SeededRng};
+
+const DUNGEON_SEED: u64 = 0xD046_E041_9A2B_77C3;
+/// Max catch-up steps per frame before resyncing (H4).
+const DUNGEON_CATCHUP_CAP: u64 = 480;
+/// Steps simulated after a resync so the hero is already exploring the new floor.
+const DUNGEON_WARMUP: u64 = 12;
+/// Upper bound on rooms per floor (L19: room count scales with map area up to this).
+const MAX_ROOMS: usize = 36;
+/// Upper bound on torch sconces (one per room).
+const MAX_TORCHES: usize = MAX_ROOMS;
+/// Torch light radius in cells (aspect-corrected distance).
+const TORCH_RADIUS: f64 = 8.5;
 
 pub const META: AnimationMeta = AnimationMeta {
     slug: "dungeon",
@@ -148,15 +160,19 @@ struct DungeonAnim {
 
     grid: Vec<Tile>,
     wall_glyphs: Vec<char>,
+    light_map: Vec<f32>,
     bfs_dist: Vec<i32>,
     bfs_parent: Vec<i32>,
     bfs_queue: Vec<usize>,
+    bfs_goal: Vec<bool>,
     rooms: Vec<Room>,
     torches: Vec<(i32, i32, f64)>,
     enemies: Vec<Enemy>,
     treasures: Vec<Treasure>,
     sparks: Vec<Spark>,
 
+    max_treasures: usize,
+    max_enemies: usize,
     hero_x: i32,
     hero_y: i32,
     hero_hp: i32,
@@ -190,15 +206,19 @@ impl DungeonAnim {
 
             grid: Vec::new(),
             wall_glyphs: Vec::new(),
+            light_map: Vec::new(),
             bfs_dist: Vec::new(),
             bfs_parent: Vec::new(),
             bfs_queue: Vec::new(),
-            rooms: Vec::with_capacity(12),
-            torches: Vec::with_capacity(24),
-            enemies: Vec::with_capacity(16),
-            treasures: Vec::with_capacity(16),
+            bfs_goal: Vec::new(),
+            rooms: Vec::with_capacity(MAX_ROOMS),
+            torches: Vec::with_capacity(MAX_TORCHES),
+            enemies: Vec::with_capacity(MAX_ROOMS * 2),
+            treasures: Vec::with_capacity(MAX_ROOMS * 2),
             sparks: Vec::with_capacity(32),
 
+            max_treasures: 14,
+            max_enemies: 12,
             hero_x: 2,
             hero_y: 2,
             hero_hp: 12,
@@ -209,7 +229,7 @@ impl DungeonAnim {
             floor_num: 1,
             floor_steps: 0,
             sim_step: 0,
-            rng: SeededRng::from_seed(0xD046_E041_9A2B_77C3),
+            rng: SeededRng::from_seed(DUNGEON_SEED),
         }
     }
 
@@ -222,9 +242,11 @@ impl DungeonAnim {
 
         self.grid.resize(len, Tile::Void);
         self.wall_glyphs.resize(len, ' ');
+        self.light_map.resize(len, 0.0);
         self.bfs_dist.resize(len, -1);
         self.bfs_parent.resize(len, -1);
         self.bfs_queue.resize(len, 0);
+        self.bfs_goal.resize(len, false);
 
         self.hero_hp = 12;
         self.hero_max_hp = 12;
@@ -234,9 +256,27 @@ impl DungeonAnim {
         self.floor_num = 1;
         self.floor_steps = 0;
         self.sim_step = 0;
-        self.rng =
-            SeededRng::from_seed(0xD046_E041_9A2B_77C3 ^ ((cols as u64) << 16) ^ (rows as u64));
+        self.rng = SeededRng::from_seed(DUNGEON_SEED ^ ((cols as u64) << 16) ^ (rows as u64));
         self.generate_floor();
+    }
+
+    /// Rebuilds the map for a new size (or a resync) while keeping the run's HUD
+    /// stats, so a resize looks like descending to a fresh floor. With `resync_step`
+    /// the floor is regenerated deterministically for that step (H4).
+    fn regen_keep_stats(&mut self, cols: usize, rows: usize, resync_step: Option<u64>) {
+        let (gold, kills, floor_num) = (self.gold, self.kills, self.floor_num);
+        let had_run = self.cols != 0;
+        self.reset_sim(cols, rows);
+        if let Some(step) = resync_step {
+            self.rng = SeededRng::from_seed(resync_seed(DUNGEON_SEED, cols, rows, step));
+            self.generate_floor();
+            self.sim_step = step;
+        }
+        if had_run {
+            self.gold = gold;
+            self.kills = kills;
+            self.floor_num = floor_num.saturating_add(1);
+        }
     }
 
     fn idx(&self, x: i32, y: i32) -> Option<usize> {
@@ -280,11 +320,14 @@ impl DungeonAnim {
             return;
         }
 
-        let target_rooms = ((w * h) / 220).clamp(4, 10) as usize;
+        // L19: room count (and the per-floor content caps) scale with map area.
+        let target_rooms = ((w * h) / 220).clamp(4, MAX_ROOMS as i32) as usize;
+        self.max_treasures = (target_rooms * 3 / 2).max(14);
+        self.max_enemies = (target_rooms * 6 / 5).max(12);
         let max_rw = (w / 4).clamp(5, 15);
         let max_rh = (h / 3).clamp(4, 9);
 
-        for _ in 0..64 {
+        for _ in 0..(target_rooms * 8).max(64) {
             if self.rooms.len() >= target_rooms {
                 break;
             }
@@ -434,7 +477,7 @@ impl DungeonAnim {
 
         // Add wall sconces (torches) & treasures & enemies in rooms
         for (r_idx, &room) in self.rooms.iter().enumerate() {
-            if self.torches.len() < 16 {
+            if self.torches.len() < MAX_TORCHES {
                 let phase = self.rng.gen_f64() * std::f64::consts::TAU;
                 self.torches.push((room.x, room.y, phase));
             }
@@ -444,7 +487,7 @@ impl DungeonAnim {
             // Spawn 1-2 treasures per room
             let t_count = 1 + self.rng.gen_index(2);
             for _ in 0..t_count {
-                if self.treasures.len() >= 14 {
+                if self.treasures.len() >= self.max_treasures {
                     break;
                 }
                 let tx = room.x + self.rng.gen_index(room.w as usize) as i32;
@@ -467,7 +510,7 @@ impl DungeonAnim {
             // Spawn 1-2 enemies per room
             let e_count = 1 + self.rng.gen_index(2);
             for _ in 0..e_count {
-                if self.enemies.len() >= 12 {
+                if self.enemies.len() >= self.max_enemies {
                     break;
                 }
                 let ex = room.x + self.rng.gen_index(room.w as usize) as i32;
@@ -557,6 +600,24 @@ impl DungeonAnim {
         let all_cleared =
             self.treasures.iter().all(|t| t.collected) && self.enemies.iter().all(|e| !e.alive);
 
+        self.bfs_goal.fill(false);
+        if !all_cleared {
+            for t in &self.treasures {
+                if !t.collected {
+                    if let Some(i) = self.idx(t.x, t.y) {
+                        self.bfs_goal[i] = true;
+                    }
+                }
+            }
+            for e in &self.enemies {
+                if e.alive {
+                    if let Some(i) = self.idx(e.x, e.y) {
+                        self.bfs_goal[i] = true;
+                    }
+                }
+            }
+        }
+
         let mut goal_idx: Option<usize> = None;
         let dirs = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
@@ -567,16 +628,12 @@ impl DungeonAnim {
             let cy = (cur / self.map_w) as i32;
 
             if cur != start_idx {
-                let has_treasure = self
-                    .treasures
-                    .iter()
-                    .any(|t| !t.collected && t.x == cx && t.y == cy);
-                let has_enemy = self
-                    .enemies
-                    .iter()
-                    .any(|e| e.alive && e.x == cx && e.y == cy);
-                let is_stairs = all_cleared && self.grid[cur] == Tile::Stairs;
-                if has_treasure || has_enemy || is_stairs {
+                let is_goal = if all_cleared {
+                    self.grid[cur] == Tile::Stairs
+                } else {
+                    self.bfs_goal[cur]
+                };
+                if is_goal {
                     goal_idx = Some(cur);
                     break;
                 }
@@ -653,8 +710,8 @@ impl DungeonAnim {
             self.spawn_spark((ex + self.hero_x) / 2, (ey + self.hero_y) / 2, '*', false);
             if self.enemies[i].hp <= 0 {
                 self.enemies[i].alive = false;
-                self.kills += 1;
-                self.gold += 15;
+                self.kills = self.kills.saturating_add(1);
+                self.gold = self.gold.saturating_add(15);
                 self.spawn_spark(ex, ey, '+', true);
                 if self.hero_hp < self.hero_max_hp && self.kills.is_multiple_of(2) {
                     self.hero_hp += 1;
@@ -671,7 +728,7 @@ impl DungeonAnim {
             }
         } else if self.floor_steps > 24 {
             // Unreachable remainder or cleared: descend
-            self.floor_num += 1;
+            self.floor_num = self.floor_num.saturating_add(1);
             self.generate_floor();
             return;
         }
@@ -679,15 +736,15 @@ impl DungeonAnim {
         // Collect treasure
         let hx = self.hero_x;
         let hy = self.hero_y;
-        let mut collected_val = 0;
+        let mut collected_val = 0u32;
         for t in &mut self.treasures {
             if !t.collected && t.x == hx && t.y == hy {
                 t.collected = true;
-                collected_val += t.value;
+                collected_val = collected_val.saturating_add(t.value);
             }
         }
         if collected_val > 0 {
-            self.gold += collected_val;
+            self.gold = self.gold.saturating_add(collected_val);
             self.spawn_spark(hx, hy, '✧', true);
         }
 
@@ -697,7 +754,7 @@ impl DungeonAnim {
         if (all_cleared && self.idx(hx, hy).map(|i| self.grid[i]) == Some(Tile::Stairs))
             || self.floor_steps > 220
         {
-            self.floor_num += 1;
+            self.floor_num = self.floor_num.saturating_add(1);
             self.hero_hp = (self.hero_hp + 2).min(self.hero_max_hp);
             self.generate_floor();
             return;
@@ -756,17 +813,20 @@ impl Animation for DungeonAnim {
         }
 
         if self.cols != surf.cols || self.rows != surf.rows {
-            self.reset_sim(surf.cols, surf.rows);
+            self.regen_keep_stats(surf.cols, surf.rows, None);
         }
 
-        let target_step = (t.max(0.0) * 9.0).floor() as u64;
+        let target_step = sim_target(t, 9.0, 0);
         if target_step < self.sim_step {
             self.reset_sim(surf.cols, surf.rows);
         }
-        let catchup = (target_step - self.sim_step).min(480);
-        for _ in 0..catchup {
-            self.step_sim();
+        if target_step - self.sim_step > DUNGEON_CATCHUP_CAP {
+            // H4: floors are independent, so regenerate one deterministically for
+            // this step instead of replaying the whole debt.
+            self.regen_keep_stats(surf.cols, surf.rows, Some(target_step - DUNGEON_WARMUP));
         }
+        let catchup = (target_step - self.sim_step).min(DUNGEON_CATCHUP_CAP);
+        run_budgeted(catchup, || self.step_sim());
 
         // Row 0: Transparent HUD
         let alive_foes = self.enemies.iter().filter(|e| e.alive).count();
@@ -793,33 +853,69 @@ impl Animation for DungeonAnim {
         let w_max = self.wall_lut.len() - 1;
         let f_max = self.floor_lut.len() - 1;
 
-        for y in 0..self.map_h as i32 {
+        // L1: stamp hero lantern + each torch into a preallocated light_map over only
+        // their bounded influence boxes (O(torches) instead of O(cells * torches)),
+        // and evaluate each torch's sin() flicker once per frame.
+        self.light_map.fill(0.0);
+        let mw = self.map_w as i32;
+        let mh = self.map_h as i32;
+
+        // Hero lantern (radius 12.5, y scaled by 1.8 -> |dy| <= 6)
+        let hx0 = (self.hero_x - 12).max(0);
+        let hx1 = (self.hero_x + 12).min(mw - 1);
+        let hy0 = (self.hero_y - 7).max(0);
+        let hy1 = (self.hero_y + 7).min(mh - 1);
+        for y in hy0..=hy1 {
+            let dy = ((y - self.hero_y) as f64) * 1.8;
+            let dy2 = dy * dy;
+            let row = y as usize * self.map_w;
+            for x in hx0..=hx1 {
+                let dx = (x - self.hero_x) as f64;
+                let d2 = dx * dx + dy2;
+                if d2 < 12.5 * 12.5 {
+                    let l = ((1.0 - smoothstep(2.0, 12.5, d2.sqrt())) * 0.95) as f32;
+                    self.light_map[row + x as usize] = l;
+                }
+            }
+        }
+
+        // Wall torches (radius TORCH_RADIUS=8.5, y scaled by 1.8 -> |dy| <= 4)
+        let r_sq = TORCH_RADIUS * TORCH_RADIUS;
+        for &(tx, ty, phase) in &self.torches {
+            let flicker = 0.85 + 0.15 * (t * 7.5 + phase).sin();
+            let scale = 0.72 * flicker;
+            let tx0 = (tx - 8).max(0);
+            let tx1 = (tx + 8).min(mw - 1);
+            let ty0 = (ty - 4).max(0);
+            let ty1 = (ty + 4).min(mh - 1);
+            for y in ty0..=ty1 {
+                let tdy = ((y - ty) as f64) * 1.8;
+                let tdy2 = tdy * tdy;
+                let row = y as usize * self.map_w;
+                for x in tx0..=tx1 {
+                    let tdx = (x - tx) as f64;
+                    let d2 = tdx * tdx + tdy2;
+                    if d2 < r_sq {
+                        let tl = ((1.0 - smoothstep(1.0, TORCH_RADIUS, d2.sqrt())) * scale) as f32;
+                        let cell = &mut self.light_map[row + x as usize];
+                        if tl > *cell {
+                            *cell = tl;
+                        }
+                    }
+                }
+            }
+        }
+
+        for y in 0..mh {
             let sy = y + 1;
-            for x in 0..self.map_w as i32 {
-                let i = y as usize * self.map_w + x as usize;
+            let row = y as usize * self.map_w;
+            for x in 0..mw {
+                let i = row + x as usize;
                 let tile = self.grid[i];
                 if tile == Tile::Void {
                     continue;
                 }
-
-                // Compute lantern + torchlight intensity
-                let dx = (x - self.hero_x) as f64;
-                let dy = ((y - self.hero_y) as f64) * 1.8;
-                let hero_dist = (dx * dx + dy * dy).sqrt();
-                let mut light = (1.0 - smoothstep(2.0, 12.5, hero_dist)) * 0.95;
-
-                for &(tx, ty, phase) in &self.torches {
-                    let tdx = (x - tx) as f64;
-                    let tdy = ((y - ty) as f64) * 1.8;
-                    let td = (tdx * tdx + tdy * tdy).sqrt();
-                    if td < 8.5 {
-                        let flicker = 0.85 + 0.15 * (t * 7.5 + phase).sin();
-                        let tl = (1.0 - smoothstep(1.0, 8.5, td)) * 0.72 * flicker;
-                        if tl > light {
-                            light = tl;
-                        }
-                    }
-                }
+                let light = self.light_map[i] as f64;
 
                 match tile {
                     Tile::Wall => {
@@ -879,9 +975,10 @@ impl Animation for DungeonAnim {
         }
 
         // Draw treasures
+        let twinkle_tick = tick(t, 4.0);
         for tr in &self.treasures {
             if !tr.collected {
-                let twinkle = ((t * 4.0) as i32 + tr.x + tr.y) & 3 == 0;
+                let twinkle = twinkle_tick.wrapping_add(tr.x).wrapping_add(tr.y) & 3 == 0;
                 surf.set_glyph(
                     tr.x,
                     tr.y + 1,
