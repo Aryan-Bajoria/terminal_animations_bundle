@@ -1,6 +1,6 @@
 use anim_core::{
     add_rgb, build_oklab_lut, hash2d, lerp_rgb, scale_rgb, smoothstep, AirflowOpts, AnimError,
-    Animation, AnimationMeta, BoxStyle, Rgb, Surface,
+    Animation, AnimationMeta, BoxStyle, Rgb, Surface, TICK_PERIOD,
 };
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::{PI, TAU};
@@ -254,6 +254,9 @@ struct SceneCache {
     occupied: Vec<bool>,
 }
 
+/// Upper bound for the tree cone half-width in cells (L19).
+const MAX_TREE_HW: f64 = 60.0;
+
 fn build_scene_cache(
     cols_u: usize,
     rows_u: usize,
@@ -271,8 +274,13 @@ fn build_scene_cache(
     let tree_bot = (tree_top + 6).max(ground_y - trunk_h - 1);
     let tree_h = 6.max(tree_bot - tree_top + 1);
 
-    let max_hw = ((cols as f64 * 0.23).min(tree_h as f64 * 0.92)).clamp(9.0, 25.0) as i32;
+    // L19: the half-width cap grows with the terminal (it was a fixed 25) so big
+    // terminals are not left mostly empty; 60 keeps the cone sensible on huge ones.
+    let max_hw = ((cols as f64 * 0.23).min(tree_h as f64 * 0.92)).clamp(9.0, MAX_TREE_HW) as i32;
     let num_tiers = if tree_h >= 18 { 5 } else { 4 };
+    // Decoration counts scale with the tree area beyond the original 25-wide tree.
+    let deco_scale = ((max_hw as f64 * tree_h as f64) / (25.0 * 30.0)).max(1.0);
+    let scaled = |base: usize, cap: usize| ((base as f64 * deco_scale).round() as usize).min(cap);
 
     let pine_max = (pine_lut.len() - 1) as f64;
     let snow_max = (snow_lut.len() - 1) as f64;
@@ -468,7 +476,7 @@ fn build_scene_cache(
         DecorKind::Cane,
     ];
     let target_detailed = if tree_h >= 18 {
-        12
+        scaled(12, 48)
     } else if tree_h >= 13 {
         7
     } else {
@@ -596,8 +604,8 @@ fn build_scene_cache(
     let mut used_decor: HashSet<(i32, i32)> = tinsel_coords.clone();
     used_decor.extend(decor_footprint.iter().copied());
 
-    let target_lights = if tree_h >= 18 { 36 } else { 22 };
-    let target_ornaments = if tree_h >= 18 { 14 } else { 8 };
+    let target_lights = if tree_h >= 18 { scaled(36, 160) } else { 22 };
+    let target_ornaments = if tree_h >= 18 { scaled(14, 64) } else { 8 };
     let mut candidates: Vec<(i32, i32)> = Vec::new();
     for y in (tree_top + 2)..tree_bot {
         let hw = *row_halfwidths.get(&y).unwrap_or(&0);
@@ -896,7 +904,8 @@ fn draw_detailed_decor(surf: &mut Surface, d: &DetailedDecor, spec: &PaletteSpec
     let gold = spec.star_ray;
     let core = spec.star_core;
     let pulse = 0.5 + 0.5 * (t * 3.4 + d.phase).sin();
-    let step = ((t * 4.0 + d.phase) as i32).rem_euclid(4) as usize;
+    // M3: wrap t first (TICK_PERIOD*4 is a multiple of 4, so the cycle is seamless).
+    let step = ((t.rem_euclid(TICK_PERIOD) * 4.0 + d.phase) as i32).rem_euclid(4) as usize;
 
     match d.kind {
         DecorKind::Candle => {
@@ -973,7 +982,8 @@ fn draw_gift(surf: &mut Surface, gift: &GiftBox, spec: &PaletteSpec, t: f64) {
     let mid_x = x + w / 2;
     let ribbon_shimmer = 0.5 + 0.5 * (t * 2.8 + gift.phase).sin();
     let bow_attrs = if ribbon_shimmer > 0.4 { 1 } else { 0 };
-    let glint = (t * 3.5 + gift.phase) as i32 & 3;
+    // M3: wrap t first (TICK_PERIOD*3.5 is a multiple of 4, so the cycle is seamless).
+    let glint = (t.rem_euclid(TICK_PERIOD) * 3.5 + gift.phase) as i32 & 3;
 
     if y > 0 {
         surf.set_glyph(mid_x - 1, y - 1, '╭', Some(ribbon_fg), bow_attrs);
@@ -1063,6 +1073,10 @@ struct ChristmasTreeAnim {
     snow_lut: Vec<Rgb>,
     cache: Option<SceneCache>,
     halo_glow: Vec<Option<(Rgb, f64)>>,
+    /// Indices of `halo_glow` written this frame, reset next frame instead of a full memset (L2).
+    halo_touched: Vec<usize>,
+    /// Per-light power for this frame, reused across frames (L3).
+    light_power: Vec<f64>,
 }
 
 impl Animation for ChristmasTreeAnim {
@@ -1072,7 +1086,9 @@ impl Animation for ChristmasTreeAnim {
             None => true,
         };
         if rebuild {
+            self.halo_glow.clear();
             self.halo_glow.resize(surf.cols * surf.rows, None);
+            self.halo_touched.clear();
         }
         let cache = match &self.cache {
             Some(c) if c.cols == surf.cols && c.rows == surf.rows => c,
@@ -1146,16 +1162,17 @@ impl Animation for ChristmasTreeAnim {
         }
 
         // Layer 3: Multi-tiered pine foliage with subtle wind shimmer on outer tips
-        self.halo_glow.fill(None);
-        let mut active_lights: Vec<(&FairyLight, f64, Rgb)> =
-            Vec::with_capacity(cache.lights.len());
+        for idx in self.halo_touched.drain(..) {
+            self.halo_glow[idx] = None;
+        }
+        self.light_power.clear();
         for lt in &cache.lights {
             let tw = 0.5 + 0.5 * (t * lt.freq + lt.phase).sin();
             let chase = 0.5 + 0.5 * (lt.y as f64 * 0.45 - t * 3.1 + lt.x as f64 * 0.12).sin();
             let comb = 0.62 * tw + 0.38 * chase;
             let power = comb * comb * (0.35 + 0.65 * comb);
             let base_c = self.spec.light_colors[lt.color_idx];
-            active_lights.push((lt, power, base_c));
+            self.light_power.push(power);
             if power > 0.44 {
                 let halo_str = (power - 0.44) * 1.25;
                 for &(hx, hy, dsq) in &lt.halo_cells {
@@ -1163,7 +1180,11 @@ impl Animation for ChristmasTreeAnim {
                     let idx = hy as usize * cols_u + hx as usize;
                     match self.halo_glow[idx] {
                         Some((_, prev_f)) if falloff <= prev_f => {}
-                        _ => self.halo_glow[idx] = Some((base_c, falloff)),
+                        Some(_) => self.halo_glow[idx] = Some((base_c, falloff)),
+                        None => {
+                            self.halo_glow[idx] = Some((base_c, falloff));
+                            self.halo_touched.push(idx);
+                        }
                     }
                 }
             }
@@ -1196,7 +1217,11 @@ impl Animation for ChristmasTreeAnim {
                 let idx = hy as usize * cols_u + hx as usize;
                 match self.halo_glow[idx] {
                     Some((_, prev_f)) if falloff <= prev_f => {}
-                    _ => self.halo_glow[idx] = Some((dcol, falloff)),
+                    Some(_) => self.halo_glow[idx] = Some((dcol, falloff)),
+                    None => {
+                        self.halo_glow[idx] = Some((dcol, falloff));
+                        self.halo_touched.push(idx);
+                    }
                 }
             }
         }
@@ -1284,7 +1309,8 @@ impl Animation for ChristmasTreeAnim {
             draw_detailed_decor(surf, d, self.spec, t);
         }
 
-        for (lt, power, base_c) in active_lights {
+        for (lt, &power) in cache.lights.iter().zip(self.light_power.iter()) {
+            let base_c = self.spec.light_colors[lt.color_idx];
             let (ch, fg, attrs) = if power > 0.76 {
                 (
                     if ((lt.x + lt.y) & 1) == 0 {
@@ -1353,5 +1379,7 @@ pub fn build(palette: &str, _opts: &AirflowOpts) -> Result<Box<dyn Animation>, A
         snow_lut,
         cache: None,
         halo_glow: Vec::new(),
+        halo_touched: Vec::new(),
+        light_power: Vec::new(),
     }))
 }

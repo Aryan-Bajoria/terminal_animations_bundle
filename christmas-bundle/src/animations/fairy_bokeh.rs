@@ -1,5 +1,5 @@
 use anim_core::{
-    build_oklab_lut, hash2d, scale_rgb, smoothstep, AirflowOpts, AnimError, Animation,
+    build_oklab_lut, hash2d, math, scale_rgb, smoothstep, AirflowOpts, AnimError, Animation,
     AnimationMeta, Rgb, Surface, BAYER4, SHADE_BLOCKS, SPARKLE_GLYPHS,
 };
 use std::f64::consts::TAU;
@@ -158,6 +158,8 @@ struct SceneCache {
     best_glyph: Vec<char>,
     best_attrs: Vec<u8>,
     touched: Vec<usize>,
+    /// Per-frame strand anchor/top/bottom, reused across frames (L3).
+    strand_top: Vec<(f64, f64, f64)>,
 }
 
 impl SceneCache {
@@ -169,6 +171,7 @@ impl SceneCache {
 
         let strands = Self::build_strands(cols);
         let orbs = Self::build_orbs(cols, scale, strands.len());
+        let n_strands_cap = strands.len();
 
         Self {
             cols,
@@ -184,7 +187,8 @@ impl SceneCache {
             best_prio: vec![0.0; n_cells],
             best_glyph: vec![' '; n_cells],
             best_attrs: vec![0; n_cells],
-            touched: Vec::new(),
+            touched: Vec::with_capacity(n_cells),
+            strand_top: Vec::with_capacity(n_strands_cap),
         }
     }
 
@@ -449,7 +453,7 @@ impl Animation for FairyBokehAnim {
 
         // 2. Vertical Matrix-style hanging fairy-light curtain strands
         let n_strands = sc.strands.len();
-        let mut strand_top_xy: Vec<(f64, f64, f64)> = Vec::with_capacity(n_strands);
+        sc.strand_top.clear();
         for s_idx in 0..n_strands {
             let (
                 x_frac,
@@ -477,12 +481,13 @@ impl Animation for FairyBokehAnim {
             };
 
             let anchor_x = x_frac * (cols - 1) as f64;
-            let ax_int = (anchor_x.round()).clamp(0.0, (cols - 1) as f64) as i32;
+            // min>max safe even when cols == 0 (theme-2 clamp).
+            let ax_int = anchor_x.round().min((cols - 1) as f64).max(0.0) as i32;
             let (y_wire, _, _) = catenary_y(ax_int, cols, n_swags, sag_rows, 0.25, t, 0.0);
             let y_start = y_wire.round() as i32 + 1;
             let y_end = (rows - 1).min((y_end_frac * rows as f64).round() as i32);
             let span = ((y_end - y_start) as f64).max(1.0);
-            strand_top_xy.push((anchor_x, y_start as f64, y_end as f64));
+            sc.strand_top.push((anchor_x, y_start as f64, y_end as f64));
 
             let lut = &self.luts[family];
             let pulse_pos = (t * pulse_speed + pulse_phase).rem_euclid(pulse_period) - 2.0;
@@ -494,7 +499,7 @@ impl Animation for FairyBokehAnim {
                 let dist_pulse = pulse_pos - (y - y_start) as f64;
 
                 if (0.0..1.1).contains(&dist_pulse) {
-                    let head_glyph = if (((t * 6.0 + s_idx as f64) as i32) & 1) == 0 {
+                    let head_glyph = if (math::tick(t, 6.0).wrapping_add(s_idx as i32) & 1) == 0 {
                         '✧'
                     } else {
                         '✦'
@@ -569,7 +574,7 @@ impl Animation for FairyBokehAnim {
 
             let (cx, cy) = if strand_idx >= 0 {
                 let s_idx = strand_idx as usize;
-                let (ax, y0, y1) = strand_top_xy[s_idx];
+                let (ax, y0, y1) = sc.strand_top[s_idx];
                 let span = (y1 - y0).max(1.0);
                 let cy = y0 + orb_u * span;
                 let st = &sc.strands[s_idx];
@@ -697,7 +702,8 @@ impl Animation for FairyBokehAnim {
                 let corona_rgb = scale_rgb(lut[mid_idx], 0.85);
                 let halo_rgb = scale_rgb(lut[outer_idx], 0.52);
 
-                let shimmer_tick = (t * 4.5 + (o_idx * 3) as f64) as i32;
+                let shimmer_tick =
+                    ((t.rem_euclid(anim_core::TICK_PERIOD) * 4.5) + (o_idx * 3) as f64) as i32;
                 let peak_twinkle = twinkle > 0.72 && breath > 0.52;
 
                 for y in y_min..=y_max {
@@ -717,7 +723,9 @@ impl Animation for FairyBokehAnim {
                                     SPARKLE_GLYPHS[4]
                                 }
                             } else {
-                                NEAR_CORES[(shimmer_tick + x + y)
+                                NEAR_CORES[shimmer_tick
+                                    .wrapping_add(x)
+                                    .wrapping_add(y)
                                     .rem_euclid(NEAR_CORES.len() as i32)
                                     as usize]
                             };

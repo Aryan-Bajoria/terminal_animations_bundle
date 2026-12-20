@@ -271,6 +271,7 @@ fn build_scene_cache(cols_u: usize, rows_u: usize) -> SceneCache {
     let n_clusters = if r_out >= 11.0 { 9 } else { 7 };
     let mut berry_cells: Vec<BerryCell> = Vec::new();
     let mut holly_leaves: Vec<(i32, i32, char, u8)> = Vec::new();
+    let mut leaf_pos: HashSet<(i32, i32)> = HashSet::new();
     let mut berry_pos: HashSet<(i32, i32)> = HashSet::new();
 
     let start_ang = PI * 0.72;
@@ -295,6 +296,7 @@ fn build_scene_cache(cols_u: usize, rows_u: usize) -> SceneCache {
             if 1 <= lx && lx < cols - 1 && 1 <= ly && ly < rows - 1 && !bow_zone.contains(&(lx, ly))
             {
                 holly_leaves.push((lx, ly, lch, if lch == '♣' { 1 } else { 0 }));
+                leaf_pos.insert((lx, ly));
             }
         }
 
@@ -342,6 +344,7 @@ fn build_scene_cache(cols_u: usize, rows_u: usize) -> SceneCache {
         }
         if bow_zone.contains(&(lx, ly))
             || berry_pos.contains(&(lx, ly))
+            || leaf_pos.contains(&(lx, ly))
             || light_pos.contains(&(lx, ly))
         {
             continue;
@@ -378,7 +381,7 @@ fn build_scene_cache(cols_u: usize, rows_u: usize) -> SceneCache {
     }
 
     // Sparse negative-space snow & starlight motes
-    let n_snow = ((cols * rows) / 160).clamp(14, 26);
+    let n_snow = ((cols_u * rows_u) / 160).clamp(14, 26) as i32;
     let mut snow_motes: Vec<SnowMote> = Vec::with_capacity(n_snow as usize);
     for i in 0..n_snow {
         let sx0 = hash2d(i, 11, 401) * (cols - 2).max(1) as f64 + 1.0;
@@ -397,7 +400,7 @@ fn build_scene_cache(cols_u: usize, rows_u: usize) -> SceneCache {
         });
     }
 
-    let n_stars = ((cols * rows) / 220).clamp(10, 18) as usize;
+    let n_stars = ((cols_u * rows_u) / 220).clamp(10, 18);
     let mut star_motes: Vec<StarMote> = Vec::with_capacity(n_stars);
     for i in 0..(n_stars as i32 * 3) {
         if star_motes.len() >= n_stars {
@@ -516,17 +519,21 @@ impl HollyWreath {
         let y0 = 1.max((by - loop_ry - 1.0).floor() as i32);
         let y1 = (rows - 2).min((by + loop_ry + 1.0).ceil() as i32);
 
-        for y in y0..=y1 {
-            let ly = y as f64 - by;
-            for x in x0..=x1 {
-                let lx = (x as f64 - bx) * 0.5;
-                let ax = lx.abs();
-                if ax < 0.45 || ax > loop_rx {
-                    continue;
-                }
-                let tx = ax / loop_rx;
-                let flutter = 0.08 * (t * 2.2 + if lx > 0.0 { 0.6 } else { -0.6 }).sin();
-                let half_h = loop_ry * (0.42 + 0.58 * (tx * PI * 0.88).sin()) * (1.0 + flutter);
+        // L1: flutter depends only on t and the loop side; the loop profile only on x.
+        let flutter_r = 0.08 * (t * 2.2 + 0.6).sin();
+        let flutter_l = 0.08 * (t * 2.2 - 0.6).sin();
+        for x in x0..=x1 {
+            let lx = (x as f64 - bx) * 0.5;
+            let ax = lx.abs();
+            if ax < 0.45 || ax > loop_rx {
+                continue;
+            }
+            let tx = ax / loop_rx;
+            let flutter = if lx > 0.0 { flutter_r } else { flutter_l };
+            let half_h = loop_ry * (0.42 + 0.58 * (tx * PI * 0.88).sin()) * (1.0 + flutter);
+            let shimmer = 0.5 + 0.5 * (tx * 3.1 - t * 2.0).sin();
+            for y in y0..=y1 {
+                let ly = y as f64 - by;
                 let ay = ly.abs();
                 if ay > half_h {
                     continue;
@@ -561,7 +568,6 @@ impl HollyWreath {
                 } else if ay < 0.24 * half_h && ax < loop_rx * 0.78 {
                     surf.set_glyph(x, y, '▒', Some(self.velvet_crease), 2);
                 } else {
-                    let shimmer = 0.5 + 0.5 * (tx * 3.1 - t * 2.0).sin();
                     let ch = if shimmer > 0.25 { '▓' } else { '▒' };
                     let fg = if ly < 0.0 && shimmer > 0.55 {
                         self.velvet_hi
@@ -605,8 +611,7 @@ impl HollyWreath {
             let is_tip = dy_i == tail_len;
 
             for (side, phase_off) in [(-1.0_f64, 0.0_f64), (1.0_f64, 0.75_f64)] {
-                let wave = (ty as f64 * k_wave - t * w_wave + phase_off).sin();
-                let slope = (ty as f64 * k_wave - t * w_wave + phase_off).cos();
+                let (wave, slope) = (ty as f64 * k_wave - t * w_wave + phase_off).sin_cos();
                 let amp = 0.42 + 0.62 * p;
                 let center_x = bx + side * (1.25 + p * loop_rx * 0.78) + wave * amp * 1.35;
                 let cx_i = center_x.round() as i32;
@@ -695,18 +700,19 @@ impl Animation for HollyWreath {
         let snow_col_mod = (cols - 2).max(1);
         for m in &scene.snow_motes {
             let sy = (1.0 + (m.sy0 + t * m.vy).rem_euclid(snow_row_mod)) as i32;
+            // L23: map residue 0 to cols-2 (same class mod cols-2) so the motes use
+            // every interior column 1..=cols-2 uniformly instead of doubling column 1.
             let mut sx = ((m.sx0 + (t * 1.15 + m.phase).sin() * 1.6).round() as i32)
                 .rem_euclid(snow_col_mod);
             if sx <= 0 {
-                sx = 1;
+                sx = snow_col_mod;
             }
-            if surf.get(sx, sy).map(|c| c.glyph == ' ').unwrap_or(false) {
-                let s_idx = (((0.4 + 0.55 * (0.5 + 0.5 * (t + m.phase).sin())) * snow_max as f64)
-                    as usize)
-                    .min(snow_max);
-                let s_fg = self.snow_lut[s_idx];
-                surf.set_glyph(sx, sy, m.glyph, Some(s_fg), m.attrs);
-            }
+            // L24: the surface was just cleared, so no "is this cell blank" probe is needed.
+            let s_idx = (((0.4 + 0.55 * (0.5 + 0.5 * (t + m.phase).sin())) * snow_max as f64)
+                as usize)
+                .min(snow_max);
+            let s_fg = self.snow_lut[s_idx];
+            surf.set_glyph(sx, sy, m.glyph, Some(s_fg), m.attrs);
         }
 
         for st in &scene.star_motes {

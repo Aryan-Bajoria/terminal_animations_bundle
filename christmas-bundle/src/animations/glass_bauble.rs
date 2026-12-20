@@ -1,5 +1,5 @@
 use anim_core::{
-    build_oklab_lut, hash2d, lerp_rgb, smoothstep, value_noise2d, AirflowOpts, AnimError,
+    build_oklab_lut, hash2d, lerp_rgb, math, smoothstep, value_noise2d, AirflowOpts, AnimError,
     Animation, AnimationMeta, Rgb, Surface, BAYER4, SHADE_BLOCKS, SPARKLE_GLYPHS,
 };
 use std::f64::consts::{PI, TAU};
@@ -144,6 +144,7 @@ struct BaubleParams {
     show_floor_pool: bool,
 }
 
+#[derive(Clone, Copy, Default)]
 struct RenderedBauble {
     cx: f64,
     cy: f64,
@@ -249,7 +250,10 @@ impl GlassBaubleAnim {
         for gy in 1..rows.min(ring_row) {
             let frac = (gy as f64 - 0.3) / span_y;
             let gx = (ax + (ring_x - ax) * frac).round() as i32;
-            let braid = (gy + (t * 2.2) as i32 + belt_style).rem_euclid(3);
+            let braid = gy
+                .wrapping_add(math::tick(t, 2.2))
+                .wrapping_add(belt_style)
+                .rem_euclid(3);
             let ch = if braid == 0 {
                 ':'
             } else if braid == 1 {
@@ -290,6 +294,9 @@ impl GlassBaubleAnim {
         let win_cy = -0.44;
 
         let belt_half = ((1.40 * inv_r).max(0.19)).clamp(0.19, 0.25);
+        // L1: |asin(y)| <= b  <=>  |y| <= sin(b) for b in [0, pi/2], so the asin is
+        // only evaluated for cells that are actually on the belt.
+        let sin_belt_half = belt_half.sin();
         let caustic_cx = 0.14 + 0.17 * sin_th;
         let caustic_cy = 0.56;
 
@@ -318,7 +325,8 @@ impl GlassBaubleAnim {
                 let nz = (1.0 - r2).max(0.0).sqrt();
 
                 let ndotl = (-0.52 * nx - 0.54 * ny + 0.66 * nz).clamp(0.0, 1.0);
-                let fresnel = (1.0 - nz).powf(2.2);
+                // L1: powf only for the belt / glass paths that use it (not rim cells).
+                let fresnel = || (1.0 - nz).powf(2.2);
 
                 // 2a. Exact 1-cell-thin directional contour rim via 4-neighbor boundary test
                 let vx_l = vx - 0.5;
@@ -389,12 +397,17 @@ impl GlassBaubleAnim {
                 // 2c. Rotating equatorial ornate filigree belt
                 let lnx = lx * inv_r;
                 let lny = ly * inv_r;
-                let lat = lny.clamp(-1.0, 1.0).asin();
+                let lny_c = lny.clamp(-1.0, 1.0);
+                let lat = if lny_c.abs() <= sin_belt_half {
+                    lny_c.asin()
+                } else {
+                    f64::INFINITY
+                };
                 if lat.abs() <= belt_half {
                     let lon = lnx.atan2(nz.max(0.04)) + spin_phase;
                     let u = (lon * 3.0 / PI).rem_euclid(1.0);
                     let du = (u - 0.5).abs() * 2.0;
-                    let belt_lit = (0.28 + 0.72 * ndotl + 0.18 * fresnel).clamp(0.0, 1.0);
+                    let belt_lit = (0.28 + 0.72 * ndotl + 0.18 * fresnel()).clamp(0.0, 1.0);
                     let fg = self.gold_lut[(belt_lit * m_max) as usize];
 
                     let (ch, attrs) = if belt_style == 1 {
@@ -516,17 +529,28 @@ impl GlassBaubleAnim {
                 // 2d. Translucent glass interior + luminous lower-arc caustic crescent
                 let d_caustic = ((nx - caustic_cx) * 0.78).hypot((ny - caustic_cy) * 1.42);
                 let caustic_mask = smoothstep(0.55, 0.04, d_caustic) * smoothstep(0.06, 0.44, nz);
-                let n_wave = value_noise2d(nx * 3.2 + t * 0.45 + spin_off, ny * 3.2 - t * 0.25, 11);
-                let ripple =
-                    0.5 + 0.5 * (nx * 9.0 - ny * 7.0 + t * 2.6 + n_wave * 2.4 + swing_phase).sin();
-                let caustic = caustic_mask * (0.58 + 0.42 * ripple);
+                // L1: caustic <= caustic_mask, so the noise/ripple only matter when the
+                // mask can push it over the 0.16 draw threshold.
+                let caustic = if caustic_mask > 0.16 {
+                    let n_wave =
+                        value_noise2d(nx * 3.2 + t * 0.45 + spin_off, ny * 3.2 - t * 0.25, 11);
+                    let ripple = 0.5
+                        + 0.5 * (nx * 9.0 - ny * 7.0 + t * 2.6 + n_wave * 2.4 + swing_phase).sin();
+                    caustic_mask * (0.58 + 0.42 * ripple)
+                } else {
+                    0.0
+                };
 
-                let tw_rate = 2.0 + 3.2 * hash2d(x, y, 7);
-                let tw_phase = hash2d(x, y, 13) * TAU;
-                let tw = 0.5 + 0.5 * (t * tw_rate + tw_phase).sin();
+                // L1: per-cell twinkle hashes only for the paths that read them.
+                let twinkle = || {
+                    let tw_rate = 2.0 + 3.2 * hash2d(x, y, 7);
+                    let tw_phase = hash2d(x, y, 13) * TAU;
+                    0.5 + 0.5 * (t * tw_rate + tw_phase).sin()
+                };
                 let bayer = bayer_row[(x & 3) as usize];
 
                 if caustic > 0.16 {
+                    let tw = twinkle();
                     let c_dither = (caustic + bayer * 0.18).clamp(0.0, 1.0);
                     let fg = self.caustic_lut[(c_dither * c_max) as usize];
                     let (ch, attrs) = if caustic > 0.62 && tw > 0.80 {
@@ -558,7 +582,7 @@ impl GlassBaubleAnim {
 
                 // Translucent hollow interior with Fresnel glass veil & rare Matrix motes
                 let refract_wave = 0.5 + 0.5 * (nx * 4.5 + ny * 3.8 - t * 1.15 + spin_off).sin();
-                let glass_density = fresnel * 0.68 + ndotl * 0.14 + 0.09 * refract_wave;
+                let glass_density = fresnel() * 0.68 + ndotl * 0.14 + 0.09 * refract_wave;
                 let dithered = (glass_density + bayer * 0.20).clamp(0.0, 1.0);
 
                 if dithered > 0.30 {
@@ -567,16 +591,19 @@ impl GlassBaubleAnim {
                         self.glass_lut[((0.18 + dithered * 0.72).clamp(0.0, 1.0) * g_max) as usize];
                     let attrs = if dithered > 0.52 { 0 } else { 2 };
                     surf.set_glyph(x, y, SHADE_BLOCKS[idx], Some(fg), attrs);
-                } else if tw > 0.93 && hash2d(x, y, 59) > 0.58 {
-                    let ch = if tw > 0.98 {
-                        '+'
-                    } else if tw < 0.955 {
-                        '·'
-                    } else {
-                        ':'
-                    };
-                    let fg = self.glass_lut[((0.45 + 0.45 * ndotl) * g_max) as usize];
-                    surf.set_glyph(x, y, ch, Some(fg), 2);
+                } else {
+                    let tw = twinkle();
+                    if tw > 0.93 && hash2d(x, y, 59) > 0.58 {
+                        let ch = if tw > 0.98 {
+                            '+'
+                        } else if tw < 0.955 {
+                            '·'
+                        } else {
+                            ':'
+                        };
+                        let fg = self.glass_lut[((0.45 + 0.45 * ndotl) * g_max) as usize];
+                        surf.set_glyph(x, y, ch, Some(fg), 2);
+                    }
                 }
             }
         }
@@ -691,7 +718,9 @@ impl Animation for GlassBaubleAnim {
             return;
         }
 
-        let mut rendered: Vec<RenderedBauble> = Vec::with_capacity(3);
+        // L3: at most 3 baubles; a fixed array avoids a per-frame Vec.
+        let mut rendered_buf = [RenderedBauble::default(); 3];
+        let mut n_rendered = 0usize;
         if cols >= 66 && rows >= 16 {
             let radius = ((rows as f64 * 0.23).min(cols as f64 * 0.056)).clamp(3.8, 8.8);
             const SPECS: [BaubleParams; 3] = [
@@ -730,7 +759,7 @@ impl Animation for GlassBaubleAnim {
                 },
             ];
             for sp in &SPECS {
-                rendered.push(self.draw_bauble(
+                rendered_buf[n_rendered] = self.draw_bauble(
                     surf,
                     t,
                     cols,
@@ -745,11 +774,12 @@ impl Animation for GlassBaubleAnim {
                     sp.spin_off,
                     sp.belt_style,
                     sp.show_floor_pool,
-                ));
+                );
+                n_rendered += 1;
             }
         } else {
             let radius = ((rows as f64 * 0.30).min((cols as f64 * 0.5) * 0.34)).clamp(4.0, 11.2);
-            rendered.push(self.draw_bauble(
+            rendered_buf[0] = self.draw_bauble(
                 surf,
                 t,
                 cols,
@@ -764,8 +794,10 @@ impl Animation for GlassBaubleAnim {
                 0.0,
                 0,
                 true,
-            ));
+            );
+            n_rendered = 1;
         }
+        let rendered = &rendered_buf[..n_rendered];
 
         let g_max = (self.glass_lut.len() - 1) as f64;
         let c_max = (self.caustic_lut.len() - 1) as f64;
@@ -788,7 +820,7 @@ impl Animation for GlassBaubleAnim {
                 continue;
             }
             let mut blocked = false;
-            for b in &rendered {
+            for b in rendered {
                 let dvx = (mx as f64 - b.cx) * 0.5;
                 let dvy = my as f64 - b.cy;
                 if dvx.hypot(dvy) < b.radius + 1.4 {
@@ -832,7 +864,7 @@ impl Animation for GlassBaubleAnim {
                 continue;
             }
             let mut blocked = false;
-            for b in &rendered {
+            for b in rendered {
                 let dvx = (mx as f64 - b.cx) * 0.5;
                 let dvy = my as f64 - b.cy;
                 if dvx.hypot(dvy) < b.radius + 1.8 {
