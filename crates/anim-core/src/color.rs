@@ -13,22 +13,53 @@ pub enum ColorMode {
 
 impl ColorMode {
     pub fn detect() -> Self {
-        let no_color = !env::var("NO_COLOR").unwrap_or_default().is_empty();
-        if no_color {
+        let var = |k: &str| env::var(k).unwrap_or_default();
+        if cfg!(windows) && var("TERM").is_empty() && var("NO_COLOR").is_empty() {
+            // Windows 10+ consoles (conhost, Windows Terminal) render 24-bit colour; TERM is unset.
+            return Self::TrueColor;
+        }
+        Self::from_env(
+            &var("NO_COLOR"),
+            &var("COLORTERM"),
+            &var("TERM"),
+            &var("TERM_PROGRAM"),
+        )
+    }
+
+    /// Pure detection logic behind [`ColorMode::detect`].
+    pub fn from_env(no_color: &str, colorterm: &str, term: &str, term_program: &str) -> Self {
+        if !no_color.is_empty() {
             return Self::NoColor;
         }
-        let ct = env::var("COLORTERM").unwrap_or_default().to_lowercase();
-        let term = env::var("TERM").unwrap_or_default().to_lowercase();
+        let ct = colorterm.to_ascii_lowercase();
+        let term = term.to_ascii_lowercase();
+        let prog = term_program.to_ascii_lowercase();
         if ct.contains("truecolor") || ct.contains("24bit") {
+            return Self::TrueColor;
+        }
+        // Terminals known to support 24-bit colour even when COLORTERM is not propagated
+        // (e.g. through sudo/ssh).
+        let truecolor_term = term.ends_with("-direct")
+            || term.contains("truecolor")
+            || term.contains("24bit")
+            || matches!(
+                term.as_str(),
+                "xterm-kitty" | "xterm-ghostty" | "alacritty" | "wezterm" | "foot" | "contour"
+            )
+            || matches!(prog.as_str(), "iterm.app" | "wezterm" | "ghostty");
+        if ct.is_empty() && truecolor_term {
             Self::TrueColor
         } else if term.contains("256color") || ct.contains("256") {
             Self::Ansi256
-        } else if ct.is_empty()
-            && !matches!(term.as_str(), "ansi" | "vt100" | "xterm" | "linux" | "dumb")
-        {
-            Self::TrueColor
-        } else {
+        } else if matches!(
+            term.as_str(),
+            "ansi" | "vt100" | "vt220" | "xterm" | "linux" | "dumb"
+        ) {
             Self::Ansi16
+        } else {
+            // Unknown or unset TERM (screen, rxvt, ...) without COLORTERM: 256 colours is the safe
+            // bet.
+            Self::Ansi256
         }
     }
 }
@@ -191,5 +222,39 @@ pub fn to_ratatui_color(color: Option<Rgb>, mode: ColorMode) -> RatatuiColor {
         (Some((r, g, b)), ColorMode::TrueColor) => RatatuiColor::Rgb(r, g, b),
         (Some((r, g, b)), ColorMode::Ansi256) => RatatuiColor::Indexed(rgb_to_256(r, g, b)),
         (Some((r, g, b)), ColorMode::Ansi16) => rgb_to_ansi16_ratatui(r, g, b),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn color_mode_detection() {
+        use ColorMode::*;
+        assert_eq!(
+            ColorMode::from_env("1", "truecolor", "xterm-kitty", ""),
+            NoColor
+        );
+        assert_eq!(
+            ColorMode::from_env("", "truecolor", "screen", ""),
+            TrueColor
+        );
+        assert_eq!(ColorMode::from_env("", "24bit", "", ""), TrueColor);
+        assert_eq!(ColorMode::from_env("", "", "xterm-kitty", ""), TrueColor);
+        assert_eq!(
+            ColorMode::from_env("", "", "xterm-256color", "iTerm.app"),
+            TrueColor
+        );
+        assert_eq!(
+            ColorMode::from_env("", "", "xterm-256color", "Apple_Terminal"),
+            Ansi256
+        );
+        assert_eq!(ColorMode::from_env("", "", "screen", ""), Ansi256);
+        assert_eq!(ColorMode::from_env("", "", "rxvt-unicode", ""), Ansi256);
+        assert_eq!(ColorMode::from_env("", "", "tmux", ""), Ansi256);
+        assert_eq!(ColorMode::from_env("", "", "xterm", ""), Ansi16);
+        assert_eq!(ColorMode::from_env("", "", "linux", ""), Ansi16);
+        assert_eq!(ColorMode::from_env("", "", "", ""), Ansi256);
     }
 }

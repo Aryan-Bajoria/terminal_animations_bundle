@@ -1,5 +1,26 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Period after which integer animation ticks wrap (~12 days): keeps (t*rate) and downstream arithmetic far from i32 overflow.
+pub const TICK_PERIOD: f64 = 1_048_576.0;
+
+/// Overflow-safe integer tick: `(t.rem_euclid(TICK_PERIOD) * rate) as i32`; returns 0 for non-finite `t`.
+///
+/// Combine results with `wrapping_add` / `wrapping_mul`. Out-of-range products saturate
+/// (Rust float->int casts never panic) and a NaN product (e.g. non-finite `rate`) yields 0.
+#[inline]
+#[must_use]
+pub fn tick(t: f64, rate: f64) -> i32 {
+    if !t.is_finite() {
+        return 0;
+    }
+    let p = t.rem_euclid(TICK_PERIOD) * rate;
+    if p.is_finite() {
+        p as i32
+    } else {
+        0
+    }
+}
+
 pub const SHADE_BLOCKS: [char; 5] = [' ', '░', '▒', '▓', '█'];
 pub const SPARKLE_GLYPHS: [char; 6] = ['·', '.', '+', '*', '✧', '✦'];
 
@@ -96,16 +117,25 @@ pub fn hash2d(ix: i32, iy: i32, seed: i32) -> f64 {
 #[inline]
 #[must_use]
 pub fn value_noise2d(x: f64, y: f64, seed: i32) -> f64 {
-    let ix = x.floor() as i32;
-    let iy = y.floor() as i32;
-    let fx = x - ix as f64;
-    let fy = y - iy as f64;
+    if !x.is_finite() || !y.is_finite() {
+        return 0.5;
+    }
+    let flx = x.floor();
+    let fly = y.floor();
+    let fx = x - flx;
+    let fy = y - fly;
+    // Lattice coordinates wrap modulo 2^32 (bit-identical to `as i32` for |x| < 2^31), so the
+    // fractional part stays in [0, 1) and neighbours never overflow.
+    let ix = (flx.rem_euclid(4_294_967_296.0) as i64) as i32;
+    let iy = (fly.rem_euclid(4_294_967_296.0) as i64) as i32;
+    let ix1 = ix.wrapping_add(1);
+    let iy1 = iy.wrapping_add(1);
     let ux = fx * fx * (3.0 - 2.0 * fx);
     let uy = fy * fy * (3.0 - 2.0 * fy);
     let a = hash2d(ix, iy, seed);
-    let b = hash2d(ix + 1, iy, seed);
-    let c = hash2d(ix, iy + 1, seed);
-    let d = hash2d(ix + 1, iy + 1, seed);
+    let b = hash2d(ix1, iy, seed);
+    let c = hash2d(ix, iy1, seed);
+    let d = hash2d(ix1, iy1, seed);
     a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy
 }
 
@@ -140,5 +170,100 @@ impl Rng64 {
             return 0;
         }
         (self.next_u64() as usize) % len
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn value_noise_is_bounded_everywhere() {
+        for &x in &[
+            0.0,
+            0.3,
+            -0.3,
+            1e6,
+            2147483647.5,
+            2147483648.0,
+            -2147483648.5,
+            3e9,
+            -3e9,
+            1e15,
+            1e300,
+            -1e300,
+        ] {
+            for &y in &[0.0, 7.25, -1e12, 4.5e9] {
+                let v = value_noise2d(x, y, 7);
+                assert!((0.0..=1.0).contains(&v), "noise({x},{y}) = {v}");
+            }
+        }
+        for &bad in &[f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(value_noise2d(bad, 1.0, 3), 0.5);
+            assert_eq!(value_noise2d(1.0, bad, 3), 0.5);
+        }
+    }
+
+    #[test]
+    fn value_noise_unchanged_in_normal_range() {
+        // Same lattice as the old `x.floor() as i32` implementation for small inputs.
+        let x: f64 = 12.375;
+        let y: f64 = -3.5;
+        let ix = x.floor() as i32;
+        let iy = y.floor() as i32;
+        let fx = x - ix as f64;
+        let fy = y - iy as f64;
+        let ux = fx * fx * (3.0 - 2.0 * fx);
+        let uy = fy * fy * (3.0 - 2.0 * fy);
+        let a = hash2d(ix, iy, 1);
+        let b = hash2d(ix + 1, iy, 1);
+        let c = hash2d(ix, iy + 1, 1);
+        let d = hash2d(ix + 1, iy + 1, 1);
+        let old = a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+        assert_eq!(value_noise2d(x, y, 1), old);
+    }
+
+    #[test]
+    fn tick_small_t_matches_plain_cast() {
+        assert_eq!(tick(0.0, 10.0), 0);
+        assert_eq!(tick(1.25, 8.0), 10);
+        assert_eq!(tick(123.9, 1.0), 123);
+    }
+
+    #[test]
+    fn tick_large_t_wraps_and_stays_bounded() {
+        for &t in &[1e7, 1e9, 1e12, 1e15, 1e300, f64::MAX] {
+            let v = tick(t, 60.0);
+            assert!(
+                (0..=(TICK_PERIOD * 60.0) as i32).contains(&v),
+                "t={t} v={v}"
+            );
+            // downstream combination must not overflow when wrapping ops are used
+            let _ = v.wrapping_mul(1_000_003).wrapping_add(i32::MAX);
+        }
+        assert_eq!(tick(TICK_PERIOD + 2.0, 3.0), 6);
+    }
+
+    #[test]
+    fn tick_negative_t_is_non_negative() {
+        assert_eq!(tick(-1.0, 1.0), (TICK_PERIOD - 1.0) as i32);
+        for &t in &[-0.5, -1e9, -1e300, f64::MIN] {
+            assert!(tick(t, 10.0) >= 0, "t={t}");
+        }
+    }
+
+    #[test]
+    fn tick_non_finite_is_zero() {
+        assert_eq!(tick(f64::NAN, 10.0), 0);
+        assert_eq!(tick(f64::INFINITY, 10.0), 0);
+        assert_eq!(tick(f64::NEG_INFINITY, 10.0), 0);
+        assert_eq!(tick(5.0, f64::NAN), 0);
+        assert_eq!(tick(5.0, f64::INFINITY), 0);
+    }
+
+    #[test]
+    fn tick_huge_rate_saturates_without_panic() {
+        assert_eq!(tick(1000.0, 1e300), i32::MAX);
+        assert_eq!(tick(1000.0, -1e300), i32::MIN);
     }
 }
