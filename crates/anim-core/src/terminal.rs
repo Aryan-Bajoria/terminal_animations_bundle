@@ -488,6 +488,15 @@ impl TerminalSession {
     }
 }
 
+impl Drop for TerminalSession {
+    fn drop(&mut self) {
+        write_restore_sequences();
+        if self.raw_enabled {
+            let _ = terminal::disable_raw_mode();
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LoopExit {
     Quit,
