@@ -15,4 +15,3 @@ path = "src/bin/food_bundle.rs"
 
 [dependencies]
 anim-core.workspace = true
-crossterm.workspace = true

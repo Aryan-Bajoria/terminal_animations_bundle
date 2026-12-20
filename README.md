@@ -72,9 +72,10 @@ gameplay-anim   # Gameplay Ratatui Studio
 
 ### Arch Linux (`makepkg` / AUR)
 
-Each bundle includes a Cargo `PKGBUILD`:
+The studio and each bundle include a Cargo `PKGBUILD` (source: the GitHub `v$pkgver` tag archive, with a `check()` that runs the crate's tests; run `updpkgsums` once the tag is published):
 
 ```bash
+makepkg -p PKGBUILD -si                     # anim-studio
 makepkg -p christmas-bundle/PKGBUILD -si
 makepkg -p engineering-bundle/PKGBUILD -si
 makepkg -p food-bundle/PKGBUILD -si
@@ -194,12 +195,15 @@ NO_COLOR=1 eng-anim scope --fps 60          # pure monochrome glyph/intensity mo
 
 ## Verification
 
-Run Rust unit/surface-audit tests and the full PTY hygiene + Kitty graphics verification suite:
+Run the Rust tests in debug (integer overflow checks on) and release, then the full PTY hygiene, signal-restore and Kitty graphics verification suite:
 
 ```bash
-cargo test --workspace --release
-python3 scripts/verify_bundles.py
+cargo test --workspace            # debug: overflow checks, 1x1..60x30 + 500x150 size sweep, t up to 1e7 s
+cargo test --workspace --release  # release: also asserts the 8 ms resize-after-run frame budget
+python3 scripts/verify_bundles.py # add --skip-cargo if the release build/tests already ran
 ```
+
+Bundle and animation lists come from one registry, `anim_studio::all_animations()` / `all_bundles()` in [`src/lib.rs`](src/lib.rs); tests and `verify_bundles.py` (which parses `--list`) derive their counts from it.
 
 ---
 

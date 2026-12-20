@@ -15,4 +15,3 @@ path = "src/bin/cats_bundle.rs"
 
 [dependencies]
 anim-core.workspace = true
-crossterm.workspace = true

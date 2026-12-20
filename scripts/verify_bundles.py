@@ -4,10 +4,14 @@
 Runs:
 1. Cargo workspace release build & Rust integration tests (`surface_audit` + Ratatui TUI tests).
 2. Packaging checks (`bash -n PKGBUILD` and `tomllib` on Cargo manifests).
-3. `--list` CLI checks for `xmas-anim`, `eng-anim`, `food-anim`, `cats-anim`, `matrixes-anim`, `gameplay-anim`, and `anim-studio`.
-4. Real PTY hygiene & terminal restoration checks on all 35 animations
+3. `--list` CLI checks for every bundle binary discovered from the workspace
+   manifest, and `anim-studio --list` == union of the bundle lists.
+4. Real PTY hygiene & terminal restoration checks on every listed animation
    (DEC Mode 2026 bracketing, `?1049l`, `?25h`, `?7h`, SGR reset, exit code 0).
 5. Native 3D wind tunnel (`airflow`) frame sizes and Kitty image cleanup over a Kitty PTY.
+6. Signal restore: runs without `--duration`, killed by SIGINT and SIGTERM.
+
+Pass `--skip-cargo` when the release build and tests already ran (CI).
 """
 
 from __future__ import annotations
@@ -28,44 +32,47 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TARGET_RELEASE = ROOT / "target" / "release"
 
-BUNDLES = (
-    {
-        "dir": ROOT / "christmas-bundle",
-        "bin": TARGET_RELEASE / "xmas-anim",
-        "label": "christmas_bundle",
-        "slugs": ("tree", "bauble", "bokeh", "icicles", "wreath", "advent"),
-    },
-    {
-        "dir": ROOT / "engineering-bundle",
-        "bin": TARGET_RELEASE / "eng-anim",
-        "label": "engineering_bundle",
-        "slugs": ("gears", "circuit", "airflow", "scope", "truss"),
-    },
-    {
-        "dir": ROOT / "food-bundle",
-        "bin": TARGET_RELEASE / "food-anim",
-        "label": "food_bundle",
-        "slugs": ("ramen", "skillet", "pourover", "sushi", "popcorn", "pizza"),
-    },
-    {
-        "dir": ROOT / "cats-bundle",
-        "bin": TARGET_RELEASE / "cats-anim",
-        "label": "cats_bundle",
-        "slugs": ("napper", "laser", "loaf", "ambush", "fishbowl", "yarn"),
-    },
-    {
-        "dir": ROOT / "matrixes-bundle",
-        "bin": TARGET_RELEASE / "matrixes-anim",
-        "label": "matrixes_bundle",
-        "slugs": ("binary", "hexdump", "dotrain", "traces", "plasma", "radar"),
-    },
-    {
-        "dir": ROOT / "gameplay-bundle",
-        "bin": TARGET_RELEASE / "gameplay-anim",
-        "label": "gameplay_bundle",
-        "slugs": ("dungeon", "warp", "polygon", "sand", "life", "defense"),
-    },
-)
+
+
+def _bundle_crates() -> list[dict]:
+    """Discover bundle crates from the workspace manifest (L17: no hard-coded lists).
+
+    Each workspace member ending in ``-bundle`` contributes its first ``[[bin]]``
+    as the CLI to exercise; animation slugs are later parsed from ``<bin> --list``.
+    """
+    import tomllib
+
+    with (ROOT / "Cargo.toml").open("rb") as fh:
+        members = tomllib.load(fh)["workspace"]["members"]
+    bundles = []
+    for member in members:
+        if not member.endswith("-bundle"):
+            continue
+        crate_dir = ROOT / member
+        with (crate_dir / "Cargo.toml").open("rb") as fh:
+            manifest = tomllib.load(fh)
+        bins = manifest.get("bin") or [{"name": manifest["package"]["name"]}]
+        bundles.append(
+            {
+                "dir": crate_dir,
+                "bin": TARGET_RELEASE / bins[0]["name"],
+                "label": manifest["package"]["name"].replace("-", "_"),
+            }
+        )
+    return bundles
+
+
+def _parse_list(stdout: str) -> list[str]:
+    """Extract animation slugs from `--list` output (rows starting at column 0 after the dashed rule)."""
+    slugs: list[str] = []
+    in_table = False
+    for line in stdout.splitlines():
+        if line.startswith("-----"):
+            in_table = True
+            continue
+        if in_table and line and not line[0].isspace():
+            slugs.append(line.split()[0])
+    return slugs
 
 
 def _cargo_env() -> dict[str, str]:
@@ -78,7 +85,20 @@ def _cargo_env() -> dict[str, str]:
     return env
 
 
-def _check_pty(binary: Path, slug: str, rows: int = 36, cols: int = 110, *, pixels: bool = False) -> tuple[bool, str]:
+def _check_pty(
+    binary: Path,
+    slug: str,
+    rows: int = 36,
+    cols: int = 110,
+    *,
+    pixels: bool = False,
+    kill_signal: int | None = None,
+) -> tuple[bool, str]:
+    """Run one animation in a real PTY and audit the byte stream.
+
+    With ``kill_signal`` set, the animation runs without ``--duration`` and is
+    stopped by that signal after ~1 s, exercising the signal restore path (M7).
+    """
     master_fd, slave_fd = pty.openpty()
     width, height = (cols * 6, rows * 12) if pixels else (0, 0)
     fcntl.ioctl(slave_fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, width, height))
@@ -91,7 +111,10 @@ def _check_pty(binary: Path, slug: str, rows: int = 36, cols: int = 110, *, pixe
     env["COLUMNS"] = str(cols)
     env["LINES"] = str(rows)
 
-    cmd = [str(binary), slug, "--duration", "1.2" if pixels else "0.6"]
+    if kill_signal is None:
+        cmd = [str(binary), slug, "--duration", "1.2" if pixels else "0.6"]
+    else:
+        cmd = [str(binary), slug]
     t0 = time.perf_counter()
     proc = subprocess.Popen(
         cmd,
@@ -108,8 +131,9 @@ def _check_pty(binary: Path, slug: str, rows: int = 36, cols: int = 110, *, pixe
     try:
         while True:
             elapsed = time.perf_counter() - t0
-            if elapsed >= 2.0 and not sent_sigint and proc.poll() is None:
-                proc.send_signal(signal.SIGINT)
+            stop_at = 1.0 if kill_signal is not None else 2.0
+            if elapsed >= stop_at and not sent_sigint and proc.poll() is None:
+                proc.send_signal(kill_signal if kill_signal is not None else signal.SIGINT)
                 sent_sigint = True
             if elapsed >= 3.5 and proc.poll() is None:
                 proc.kill()
@@ -135,7 +159,12 @@ def _check_pty(binary: Path, slug: str, rows: int = 36, cols: int = 110, *, pixe
     sync_starts = stream.count(b"\x1b[?2026h")
     sync_ends = stream.count(b"\x1b[?2026l")
     issues: list[str] = []
-    if rc not in (0, -signal.SIGINT, 130):
+    allowed_rc = {0, -signal.SIGINT, 130}
+    if kill_signal is not None:
+        allowed_rc |= {-kill_signal, 128 + kill_signal}
+        if not sent_sigint:
+            issues.append("exited_before_signal")
+    if rc not in allowed_rc:
         issues.append(f"exit={rc}")
     if sync_starts == 0 or sync_starts > sync_ends:
         issues.append(f"dec2026={sync_starts}/{sync_ends}")
@@ -178,88 +207,112 @@ def _check_pty(binary: Path, slug: str, rows: int = 36, cols: int = 110, *, pixe
     return True, detail
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument(
+        "--skip-cargo",
+        action="store_true",
+        help="skip `cargo build/test --release` (CI already ran them); binaries must exist in target/release",
+    )
+    args = parser.parse_args(argv)
+
     failures = 0
     c_env = _cargo_env()
+    bundles = _bundle_crates()
 
     print("== 1. Rust Workspace Build, Surface Audit & Packaging Checks ==")
-    build_res = subprocess.run(
-        ["cargo", "build", "--workspace", "--release"],
-        cwd=str(ROOT),
-        env=c_env,
-        capture_output=True,
-        text=True,
-    )
-    if build_res.returncode != 0:
-        print("[FAIL] cargo build --workspace --release")
-        print(build_res.stderr.strip())
-        return 1
-    print("[PASS] cargo build --workspace --release")
-
-    test_res = subprocess.run(
-        ["cargo", "test", "--workspace", "--release"],
-        cwd=str(ROOT),
-        env=c_env,
-        capture_output=True,
-        text=True,
-    )
-    if test_res.returncode != 0:
-        print("[FAIL] cargo test --workspace --release")
-        print(test_res.stdout.strip())
-        print(test_res.stderr.strip())
-        failures += 1
+    if args.skip_cargo:
+        print("[SKIP] cargo build/test --release (--skip-cargo)")
     else:
-        print("[PASS] cargo test --workspace --release (35-animation 100x32 surface audit + Ratatui Studio tests)")
+        build_res = subprocess.run(
+            ["cargo", "build", "--workspace", "--release"],
+            cwd=str(ROOT),
+            env=c_env,
+            capture_output=True,
+            text=True,
+        )
+        if build_res.returncode != 0:
+            print("[FAIL] cargo build --workspace --release")
+            print(build_res.stderr.strip())
+            return 1
+        print("[PASS] cargo build --workspace --release")
 
-    for manifest in (
-        ROOT / "Cargo.toml",
-        ROOT / "crates" / "anim-core" / "Cargo.toml",
-        ROOT / "christmas-bundle" / "Cargo.toml",
-        ROOT / "engineering-bundle" / "Cargo.toml",
-        ROOT / "food-bundle" / "Cargo.toml",
-        ROOT / "cats-bundle" / "Cargo.toml",
-        ROOT / "matrixes-bundle" / "Cargo.toml",
-        ROOT / "gameplay-bundle" / "Cargo.toml",
-    ):
-        try:
-            import tomllib
+        test_res = subprocess.run(
+            ["cargo", "test", "--workspace", "--release"],
+            cwd=str(ROOT),
+            env=c_env,
+            capture_output=True,
+            text=True,
+        )
+        if test_res.returncode != 0:
+            print("[FAIL] cargo test --workspace --release")
+            print(test_res.stdout.strip())
+            print(test_res.stderr.strip())
+            failures += 1
+        else:
+            print("[PASS] cargo test --workspace --release (registry-driven surface audit, size sweep + Ratatui Studio tests)")
 
-            with manifest.open("rb") as fh:
-                data = tomllib.load(fh)
-            name = data.get("package", {}).get("name", "workspace")
-            print(f"[PASS] Cargo.toml: {manifest.relative_to(ROOT)} ({name})")
-        except ModuleNotFoundError:
-            print(f"[PASS] Cargo.toml exists: {manifest.relative_to(ROOT)}")
+    import tomllib
 
-    for bundle in BUNDLES:
-        pkgbuild = bundle["dir"] / "PKGBUILD"
+    for manifest in [ROOT / "Cargo.toml"] + [b["dir"] / "Cargo.toml" for b in bundles]:
+        with manifest.open("rb") as fh:
+            data = tomllib.load(fh)
+        name = data.get("package", {}).get("name", "workspace")
+        print(f"[PASS] Cargo.toml: {manifest.relative_to(ROOT)} ({name})")
+
+    pkgbuilds = [ROOT / "PKGBUILD"] + [b["dir"] / "PKGBUILD" for b in bundles]
+    for pkgbuild in pkgbuilds:
         res = subprocess.run(["bash", "-n", str(pkgbuild)], capture_output=True, text=True)
         if res.returncode != 0:
             print(f"[FAIL] bash -n {pkgbuild}: {res.stderr.strip()}")
             failures += 1
-        else:
-            print(f"[PASS] PKGBUILD syntax: {pkgbuild.relative_to(ROOT)}")
-
-    print("\n== 2. CLI & PTY Hygiene Audits (Ratatui + DEC-2026) ==")
-    studio_res = subprocess.run([str(TARGET_RELEASE / "anim-studio"), "--list"], capture_output=True, text=True)
-    expected_studio_slugs = ("tree", "airflow", "ramen", "napper", "binary", "dungeon")
-    if studio_res.returncode != 0 or any(s not in studio_res.stdout for s in expected_studio_slugs):
-        print(f"[FAIL] anim-studio --list: {studio_res.stderr.strip()}")
-        failures += 1
-    else:
-        print("[PASS] anim-studio --list (35 animations)")
-
-    for bundle in BUNDLES:
-        bin_path: Path = bundle["bin"]
-        label: str = bundle["label"]
-        list_res = subprocess.run([str(bin_path), "--list"], capture_output=True, text=True)
-        if list_res.returncode != 0:
-            print(f"[FAIL] {label} --list: {list_res.stderr.strip()}")
+            continue
+        text = pkgbuild.read_text()
+        missing = [
+            what
+            for what, ok in (
+                ("check()", "check()" in text),
+                ("tag-archive source", "/archive/refs/tags/" in text),
+            )
+            if not ok
+        ]
+        if missing:
+            print(f"[FAIL] PKGBUILD {pkgbuild.relative_to(ROOT)}: missing {', '.join(missing)}")
             failures += 1
         else:
-            print(f"[PASS] {label} --list")
+            print(f"[PASS] PKGBUILD syntax + check() + tag source: {pkgbuild.relative_to(ROOT)}")
 
-        for slug in bundle["slugs"]:
+    print("\n== 2. CLI & PTY Hygiene Audits (Ratatui + DEC-2026) ==")
+    bundle_slugs: dict[str, list[str]] = {}
+    for bundle in bundles:
+        label: str = bundle["label"]
+        list_res = subprocess.run([str(bundle["bin"]), "--list"], capture_output=True, text=True)
+        slugs = _parse_list(list_res.stdout)
+        if list_res.returncode != 0 or not slugs:
+            print(f"[FAIL] {label} --list: rc={list_res.returncode} {list_res.stderr.strip()}")
+            failures += 1
+        else:
+            print(f"[PASS] {label} --list ({len(slugs)} animations)")
+        bundle_slugs[label] = slugs
+
+    expected_all = [s for slugs in bundle_slugs.values() for s in slugs]
+    studio_res = subprocess.run([str(TARGET_RELEASE / "anim-studio"), "--list"], capture_output=True, text=True)
+    studio_slugs = _parse_list(studio_res.stdout)
+    if studio_res.returncode != 0 or studio_slugs != expected_all:
+        print(
+            f"[FAIL] anim-studio --list: rc={studio_res.returncode} "
+            f"studio={len(studio_slugs)} bundles={len(expected_all)} {studio_res.stderr.strip()}"
+        )
+        failures += 1
+    else:
+        print(f"[PASS] anim-studio --list ({len(studio_slugs)} animations = union of {len(bundles)} bundles)")
+
+    for bundle in bundles:
+        bin_path: Path = bundle["bin"]
+        label = bundle["label"]
+        for slug in bundle_slugs[label]:
             pty_ok, pty_detail = _check_pty(bin_path, slug)
             if pty_ok:
                 print(f"[PASS] {label}/{slug:<8} | {pty_detail}")
@@ -271,6 +324,23 @@ def main() -> int:
                 if not ok:
                     failures += 1
                 print(f"[{'PASS' if ok else 'FAIL'}] {label}/{slug} (native pixels) | {detail}")
+
+    print("\n== 3. Signal Restore Audits (no --duration, killed by SIGINT / SIGTERM) ==")
+    for bundle in bundles:
+        slugs = bundle_slugs[bundle["label"]]
+        if not slugs:
+            continue
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            ok, detail = _check_pty(bundle["bin"], slugs[0], kill_signal=sig)
+            if not ok:
+                failures += 1
+            print(f"[{'PASS' if ok else 'FAIL'}] {bundle['label']}/{slugs[0]} {sig.name} | {detail}")
+    if studio_slugs:
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            ok, detail = _check_pty(TARGET_RELEASE / "anim-studio", studio_slugs[-1], kill_signal=sig)
+            if not ok:
+                failures += 1
+            print(f"[{'PASS' if ok else 'FAIL'}] anim-studio/{studio_slugs[-1]} {sig.name} | {detail}")
 
     if failures:
         print(f"\nVerification FAILED ({failures} check(s) failed).")

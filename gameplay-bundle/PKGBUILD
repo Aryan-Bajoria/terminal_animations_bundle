@@ -8,26 +8,38 @@ url="https://github.com/Aryan-Bajoria/terminal_animations_bundle"
 license=('MIT')
 depends=('gcc-libs')
 makedepends=('cargo')
-source=("$pkgname-$pkgver.tar.gz")
+# The whole workspace is published as one GitHub tag archive (tag v$pkgver).
+source=("terminal_animations_bundle-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+# The v$pkgver tag is not published yet, so no checksum can be computed offline.
+# Run `updpkgsums` after pushing the tag to replace SKIP with the real sha256.
 sha256sums=('SKIP')
+_srcdir=terminal_animations_bundle-$pkgver
 
 prepare() {
-    cd "$srcdir/$pkgname-$pkgver"
+    cd "$srcdir/$_srcdir"
     export RUSTUP_TOOLCHAIN=stable
     cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
 build() {
-    cd "$srcdir/$pkgname-$pkgver"
+    cd "$srcdir/$_srcdir"
     export RUSTUP_TOOLCHAIN=stable
     export CARGO_TARGET_DIR=target
-    cargo build --frozen --release -p gameplay-bundle
+    cargo build --frozen --release -p gameplay-bundle --bin gameplay-anim
+}
+
+check() {
+    cd "$srcdir/$_srcdir"
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo test --frozen --release -p gameplay-bundle
 }
 
 package() {
-    cd "$srcdir/$pkgname-$pkgver"
+    cd "$srcdir/$_srcdir"
     install -Dm755 "target/release/gameplay-anim" "$pkgdir/usr/bin/gameplay-anim"
-    install -Dm755 "target/release/gameplay-bundle" "$pkgdir/usr/bin/gameplay-bundle"
+    # Alias binary name (same CLI, L18): symlink instead of a second linked executable.
+    ln -s gameplay-anim "$pkgdir/usr/bin/gameplay-bundle"
     install -Dm644 "gameplay-bundle/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
     install -Dm644 "gameplay-bundle/README.md" "$pkgdir/usr/share/doc/$pkgname/README.md"
 }

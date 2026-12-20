@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `gameplay-bundle` (`gameplay-anim`): `dungeon`, `warp`, `polygon`, `sand`, `life`, `defense`
 
 ### Changed
+- **Single animation registry (L17)**: new `anim_studio` library (`src/lib.rs`) exposes `all_bundles()` / `all_animations()`; `anim-studio`, the integration tests, and `scripts/verify_bundles.py` (which now parses `--list` and discovers bundles from the workspace manifest) no longer hard-code bundle or animation counts.
+- **Leaner bundle crates (L18)**: dropped the unused `crossterm` dependency from the christmas, food, cats, matrixes and gameplay bundles; the alias binaries (`christmas-bundle`, ...) now `include!` the primary `src/main.rs` instead of duplicating it, and PKGBUILDs install the alias as a symlink.
+- **Packaging (L21)**: PKGBUILDs download the GitHub `v$pkgver` tag archive and run `cargo test` in `check()`; new root `PKGBUILD` for `anim-studio`.
+- **CI (M7, L21)**: separate lint job; tests run in debug (overflow checks) and release on `ubuntu-latest` and `macos-latest`; `verify_bundles.py --skip-cargo` avoids rebuilding/retesting; PTY runs without `--duration` are stopped by SIGINT and SIGTERM to exercise the restore path.
+- **Robustness tests (M7)**: `tests/size_sweep.rs` renders every registered animation at every size 1x1..60x30, at 500x150, and at t = 0 / 3600 / 1e7 s, and sweeps the studio (picker, fullscreen, help modal) across small sizes; `tests/frame_budget.rs` asserts frames after a resize following a long run stay under 8 ms in release.
 - **Adaptive Ratatui Studio Tab Bar**: `crates/anim-core/src/tui.rs` (`draw_header`) gracefully switches from `"Label (n)"` to compact `"Label n"` and a sliding `‹` / `›` tab window around the active tab on narrow terminals so tab labels are never clipped mid-word and the search bar retains at least 16 columns.
 
 ## [0.2.0] - 2026-12-17

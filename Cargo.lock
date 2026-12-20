@@ -120,7 +120,6 @@ name = "cats-bundle"
 version = "0.2.0"
 dependencies = [
  "anim-core",
- "crossterm",
 ]
 
 [[package]]
@@ -134,7 +133,6 @@ name = "christmas-bundle"
 version = "0.2.0"
 dependencies = [
  "anim-core",
- "crossterm",
 ]
 
 [[package]]
@@ -320,7 +318,6 @@ name = "food-bundle"
 version = "0.2.0"
 dependencies = [
  "anim-core",
- "crossterm",
 ]
 
 [[package]]
@@ -328,7 +325,6 @@ name = "gameplay-bundle"
 version = "0.2.0"
 dependencies = [
  "anim-core",
- "crossterm",
 ]
 
 [[package]]
@@ -438,7 +434,6 @@ name = "matrixes-bundle"
 version = "0.2.0"
 dependencies = [
  "anim-core",
- "crossterm",
 ]
 
 [[package]]

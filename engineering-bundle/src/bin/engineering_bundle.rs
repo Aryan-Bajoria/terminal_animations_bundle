@@ -1,7 +1,2 @@
-fn main() {
-    let entries = engineering_bundle::animations();
-    std::process::exit(anim_core::run_cli(
-        "Engineering Terminal Animations Studio (Ratatui + Rust)",
-        &entries,
-    ));
-}
+// Alias binary: identical to the primary CLI in ../main.rs (L18: single source).
+include!("../main.rs");

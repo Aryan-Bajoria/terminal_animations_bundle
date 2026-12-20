@@ -9,10 +9,16 @@ on:
 permissions:
   contents: read
 
-jobs:
-  verify:
-    runs-on: ubuntu-latest
+# Actions are pinned by major tag. Pinning to commit SHAs (L21) was skipped:
+# the SHAs could not be resolved offline when this file was last edited.
+# Replace each `@vN` with `@<full-sha> # vN` when you next have network access.
 
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -31,11 +37,39 @@ jobs:
       - name: Run Clippy lints
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Run Rust workspace tests and surface audits
+  test:
+    needs: lint
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Python 3.12 (verify script needs tomllib)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      # Debug build: overflow checks and debug assertions are on (M7).
+      - name: Run workspace tests (debug, overflow checks on)
+        run: cargo test --workspace
+
+      # Release build: includes the resize-after-run frame-time budget assertions.
+      - name: Run workspace tests (release)
         run: cargo test --workspace --release
 
       - name: Build release binaries
         run: cargo build --workspace --release
 
-      - name: Verify PKGBUILDs, CLI entry points, PTY hygiene, and Kitty protocol
-        run: python3 scripts/verify_bundles.py
+      # --skip-cargo: build and tests already ran above, so do not repeat them (L21).
+      - name: Verify PKGBUILDs, CLI lists, PTY hygiene, signal restore, and Kitty protocol
+        run: python3 scripts/verify_bundles.py --skip-cargo

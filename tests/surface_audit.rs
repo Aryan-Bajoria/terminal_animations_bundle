@@ -86,19 +86,50 @@ fn audit_animation(meta: &AnimationMeta, braille: bool) {
 }
 
 fn collect_all_animations() -> Vec<AnimationMeta> {
-    let mut all = christmas_bundle::animations();
-    all.extend(engineering_bundle::animations());
-    all.extend(food_bundle::animations());
-    all.extend(cats_bundle::animations());
-    all.extend(matrixes_bundle::animations());
-    all.extend(gameplay_bundle::animations());
-    all
+    anim_studio::all_animations()
+}
+
+/// Expected studio tab labels derived from the registry: ("All N", N) then ("Bundle n", n).
+fn expected_tab_labels(all: &[AnimationMeta]) -> Vec<(String, usize)> {
+    let mut labels = vec![(format!("All {}", all.len()), all.len())];
+    for bundle in anim_studio::all_bundles() {
+        let n = all.iter().filter(|m| m.bundle == bundle.name).count();
+        let mut name = bundle.name.to_string();
+        name[..1].make_ascii_uppercase();
+        labels.push((format!("{name} {n}"), n));
+    }
+    labels
 }
 
 #[test]
-fn all_35_animations_pass_surface_audit() {
+fn registry_is_consistent() {
     let all = collect_all_animations();
-    assert_eq!(all.len(), 35);
+    assert!(!all.is_empty());
+    let total: usize = anim_studio::all_bundles()
+        .iter()
+        .map(|b| {
+            let anims = (b.animations)();
+            assert!(!anims.is_empty(), "bundle {} has no animations", b.name);
+            for m in &anims {
+                assert_eq!(
+                    m.bundle, b.name,
+                    "{} registered under the wrong bundle",
+                    m.slug
+                );
+            }
+            anims.len()
+        })
+        .sum();
+    assert_eq!(total, all.len());
+    let mut slugs: Vec<_> = all.iter().map(|m| m.slug).collect();
+    slugs.sort_unstable();
+    slugs.dedup();
+    assert_eq!(slugs.len(), all.len(), "duplicate animation slugs");
+}
+
+#[test]
+fn all_animations_pass_surface_audit() {
+    let all = collect_all_animations();
 
     for meta in &all {
         audit_animation(meta, false);
@@ -111,17 +142,8 @@ fn all_35_animations_pass_surface_audit() {
 #[test]
 fn ratatui_studio_renders_cleanly_at_80x24_and_120x40() {
     let all = collect_all_animations();
-    assert_eq!(all.len(), 35);
-
-    let expected_tab_labels = [
-        ("All 35", 35usize),
-        ("Christmas 6", 6),
-        ("Engineering 5", 5),
-        ("Food 6", 6),
-        ("Cats 6", 6),
-        ("Matrixes 6", 6),
-        ("Gameplay 6", 6),
-    ];
+    let expected_tab_labels = expected_tab_labels(&all);
+    let all_label = expected_tab_labels[0].0.clone();
 
     for (w, h) in [(80, 24), (120, 40)] {
         let backend = TestBackend::new(w, h);
@@ -143,13 +165,13 @@ fn ratatui_studio_renders_cleanly_at_80x24_and_120x40() {
         if w >= 120 {
             for (label, _) in &expected_tab_labels {
                 assert!(
-                    text.contains(label),
+                    text.contains(label.as_str()),
                     "missing or clipped tab label {label:?} at {w}x{h}"
                 );
             }
         } else {
             assert!(
-                text.contains("All 35"),
+                text.contains(&all_label),
                 "missing active All tab label at {w}x{h}"
             );
         }
@@ -167,9 +189,10 @@ fn ratatui_studio_renders_cleanly_at_80x24_and_120x40() {
                 .iter()
                 .map(|c| c.symbol())
                 .collect();
+            let last_label = format!("[{}]", all.len());
             assert!(
-                scrolled_text.contains("[35]"),
-                "missing [35] after scrolling to end at {w}x{h}"
+                scrolled_text.contains(&last_label),
+                "missing {last_label} after scrolling to end at {w}x{h}"
             );
             state.move_selection(1);
         }
@@ -207,7 +230,7 @@ fn ratatui_studio_renders_cleanly_at_80x24_and_120x40() {
                 .map(|c| c.symbol())
                 .collect();
             assert!(
-                tab_text.contains(expected_label),
+                tab_text.contains(expected_label.as_str()),
                 "active tab label {expected_label:?} missing/clipped at {w}x{h}"
             );
             assert!(
@@ -216,7 +239,7 @@ fn ratatui_studio_renders_cleanly_at_80x24_and_120x40() {
             );
         }
         state.cycle_tab();
-        assert_eq!(state.filtered.len(), 35);
+        assert_eq!(state.filtered.len(), all.len());
 
         // Fullscreen mode
         state.mode = StudioMode::Fullscreen;
