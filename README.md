@@ -2,7 +2,7 @@
 
 # Terminal Animations Bundle
 
-**53 real-time animations for your terminal, from beating hearts and protein synthesis to sorting algorithms, wind tunnels and tower defense, rendered at 60 FPS in Rust.**
+**Real-time animations for your terminal, from beating hearts and protein synthesis to sorting algorithms, wind tunnels and tower defense, rendered at 60 FPS in Rust.**
 
 <img src="assets/demo/hero.gif" alt="A montage of the animations: a bubble sort, the heart's conduction system with an ECG, a tower defense game, allele frequencies drifting in Muller plots, airflow over a wing, a Christmas tree, a fungal network and a neural net training" width="866">
 
@@ -11,7 +11,7 @@
 [![Ratatui](https://img.shields.io/badge/TUI-ratatui%200.29-cyan.svg)](https://ratatui.rs/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
 
-[Install](#install) · [Gallery](#gallery) · [The studio](#the-studio) · [All 53 animations](#animation-catalog) · [Controls](#controls)
+[Install](#install) · [Gallery](#gallery) · [The studio](#the-studio) · [All animations](#animation-catalog) · [Controls](#controls)
 
 </div>
 
@@ -26,7 +26,7 @@ cargo install --git https://github.com/Aryan-Bajoria/terminal_animations_bundle 
 Then:
 
 ```bash
-anim-studio                          # browse all 53 animations with a live preview
+anim-studio                          # browse every animation with a live preview
 anim-studio cardiac                  # play one fullscreen
 anim-studio --shuffle --interval 20  # screensaver mode: a new animation every 20 s
 ```
@@ -37,20 +37,20 @@ Each bundle also ships as its own binary (`bio-anim`, `algo-anim`, ...); see [Bu
 
 <table>
 <tr>
-<td width="50%"><img src="assets/demo/biology.gif" alt="Biology bundle: transcription and translation, ATP synthase, Wright-Fisher allele drift"><br><b>Biology</b> · 12 animations · <code>bio-anim</code><br><sub>ribosomes, action potentials, ATP synthase, meiosis, genetic drift, phylogenies, peristalsis, gas exchange, the heart, predator-prey cycles, epidemics, mycelium</sub></td>
-<td width="50%"><img src="assets/demo/algorithms.gif" alt="Algorithms bundle: graph algorithms, a pathfinding race, a neural network forward and backward pass"><br><b>Algorithms</b> · 6 animations · <code>algo-anim</code><br><sub>A* vs Dijkstra vs BFS, eight sorting algorithms, AVL trees and hash tables, BFS/DFS/Kruskal/Prim, a neural net forward pass, live model training</sub></td>
+<td width="50%"><img src="assets/demo/biology.gif" alt="Biology bundle: transcription and translation, ATP synthase, Wright-Fisher allele drift"><br><b>Biology</b> · <code>bio-anim</code><br><sub>ribosomes, action potentials, ATP synthase, meiosis, genetic drift, phylogenies, peristalsis, gas exchange, the heart, predator-prey cycles, epidemics, mycelium</sub></td>
+<td width="50%"><img src="assets/demo/algorithms.gif" alt="Algorithms bundle: graph algorithms, a pathfinding race, a neural network forward and backward pass"><br><b>Algorithms</b> · <code>algo-anim</code><br><sub>A* vs Dijkstra vs BFS, eight sorting algorithms, AVL trees and hash tables, BFS/DFS/Kruskal/Prim, a neural net forward pass, live model training</sub></td>
 </tr>
 <tr>
-<td><img src="assets/demo/engineering.gif" alt="Engineering bundle: a CPU pipeline circuit board, a bridge truss under load, an oscilloscope"><br><b>Engineering</b> · 5 animations · <code>eng-anim</code><br><sub>meshing gear trains, a CPU pipeline on a PCB, a 3D wind tunnel, an XY oscilloscope, a bridge truss under a moving load</sub></td>
-<td><img src="assets/demo/gameplay.gif" alt="Gameplay bundle: a dungeon crawler, falling sand, tower defense"><br><b>Gameplay</b> · 6 animations · <code>gameplay-anim</code><br><sub>a self-playing dungeon crawler, a starfield dogfight, a bouncing wireframe polygon, falling sand, Game of Life, tower defense</sub></td>
+<td><img src="assets/demo/engineering.gif" alt="Engineering bundle: a CPU pipeline circuit board, a bridge truss under load, an oscilloscope"><br><b>Engineering</b> · <code>eng-anim</code><br><sub>meshing gear trains, a CPU pipeline on a PCB, a 3D wind tunnel, an XY oscilloscope, a bridge truss under a moving load</sub></td>
+<td><img src="assets/demo/gameplay.gif" alt="Gameplay bundle: a dungeon crawler, falling sand, tower defense"><br><b>Gameplay</b> · <code>gameplay-anim</code><br><sub>a self-playing dungeon crawler, a starfield dogfight, a bouncing wireframe polygon, falling sand, Game of Life, tower defense</sub></td>
 </tr>
 <tr>
-<td><img src="assets/demo/food.gif" alt="Food bundle: a wood-fired pizza oven, a pour-over coffee, a sushi conveyor"><br><b>Food</b> · 6 animations · <code>food-anim</code><br><sub>ramen, a sizzling skillet, pour-over coffee, a sushi conveyor, popcorn, a wood-fired pizza oven</sub></td>
-<td><img src="assets/demo/matrixes.gif" alt="Matrixes bundle: a radar sweep, circuit traces, a scrolling hex dump"><br><b>Matrixes</b> · 6 animations · <code>matrixes-anim</code><br><sub>binary rain, a hex dump, Braille rain, routed circuit traces, wave plasma, a radar sweep</sub></td>
+<td><img src="assets/demo/food.gif" alt="Food bundle: a wood-fired pizza oven, a pour-over coffee, a sushi conveyor"><br><b>Food</b> · <code>food-anim</code><br><sub>ramen, a sizzling skillet, pour-over coffee, a sushi conveyor, popcorn, a wood-fired pizza oven</sub></td>
+<td><img src="assets/demo/matrixes.gif" alt="Matrixes bundle: a radar sweep, circuit traces, a scrolling hex dump"><br><b>Matrixes</b> · <code>matrixes-anim</code><br><sub>binary rain, a hex dump, Braille rain, routed circuit traces, wave plasma, a radar sweep</sub></td>
 </tr>
 <tr>
-<td><img src="assets/demo/cats.gif" alt="Cats bundle: a cat watching a fishbowl, a cat napping on a keyboard, a cat chasing yarn"><br><b>Cats</b> · 6 animations · <code>cats-anim</code><br><sub>a keyboard napper, a laser-pointer chase, a tail-swishing loaf, a box ambush, fishbowl watching, a yarn ball</sub></td>
-<td><img src="assets/demo/christmas.gif" alt="Christmas bundle: an advent calendar, a holly wreath, swinging glass baubles"><br><b>Christmas</b> · 6 animations · <code>xmas-anim</code><br><sub>a lit tree, glass baubles, a bokeh curtain, icicle lights, a holly wreath, an advent calendar</sub></td>
+<td><img src="assets/demo/cats.gif" alt="Cats bundle: a cat watching a fishbowl, a cat napping on a keyboard, a cat chasing yarn"><br><b>Cats</b> · <code>cats-anim</code><br><sub>a keyboard napper, a laser-pointer chase, a tail-swishing loaf, a box ambush, fishbowl watching, a yarn ball</sub></td>
+<td><img src="assets/demo/christmas.gif" alt="Christmas bundle: an advent calendar, a holly wreath, swinging glass baubles"><br><b>Christmas</b> · <code>xmas-anim</code><br><sub>a lit tree, glass baubles, a bokeh curtain, icicle lights, a holly wreath, an advent calendar</sub></td>
 </tr>
 </table>
 
@@ -71,7 +71,7 @@ Each bundle also ships as its own binary (`bio-anim`, `algo-anim`, ...); see [Bu
 
 | Bundle | Binary | Animations |
 | :--- | :--- | :--- |
-| All of them | `anim-studio` | 53, with a bundle tab for each set below |
+| Everything | `anim-studio` | every animation below, with a tab per bundle |
 | [Biology](biology-bundle/README.md) | `bio-anim` | `ribosome` `axon` `atp` `meiosis` `drift` `cladogram` `peristalsis` `capillary` `cardiac` `lotka` `epidemic` `mycelium` |
 | [Algorithms](algorithms-bundle/README.md) | `algo-anim` | `pathfind` `sorting` `structures` `graphs` `neuralnet` `training` |
 | [Engineering](engineering-bundle/README.md) | `eng-anim` | `gears` `circuit` `airflow` `scope` `truss` |
@@ -241,10 +241,10 @@ python3 scripts/make_demos.py --sheet    # a still of every animation, for picki
 
 ## Controls
 
-All nine binaries (`anim-studio`, `xmas-anim`, `eng-anim`, `food-anim`, `cats-anim`, `matrixes-anim`, `gameplay-anim`, `bio-anim`, `algo-anim`) share a unified `clap` CLI:
+Every binary (`anim-studio`, `xmas-anim`, `eng-anim`, `food-anim`, `cats-anim`, `matrixes-anim`, `gameplay-anim`, `bio-anim`, `algo-anim`) share a unified `clap` CLI:
 
 ```bash
-anim-studio --list                          # list all 53 slugs, modalities, and palettes
+anim-studio --list                          # list every slug, modality and palette
 xmas-anim bauble --palette emerald          # run a specific animation & palette
 eng-anim --shuffle --interval 15            # cycle all animations in the bundle
 anim-studio --random --duration 20          # pick one animation at random
@@ -255,7 +255,7 @@ NO_COLOR=1 eng-anim scope --fps 60          # pure monochrome glyph/intensity mo
 
 | Key | Action |
 | :--- | :--- |
-| `↑` / `↓`, `j` / `k`, `1`–`9` | Select animation (live 60 FPS split-pane preview) |
+| `↑` / `↓`, `j` / `k` | Select animation (live 60 FPS split-pane preview) |
 | `←` / `→`, `p` | Cycle palette with live OKLab color swatch preview |
 | `Tab` | Switch bundle tab (`All`, then one per bundle in `anim-studio`) |
 | `/` | Filter animations by slug, title, or modality |

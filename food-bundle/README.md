@@ -1,6 +1,6 @@
 # Food Bundle — Rust + Ratatui Edition (`food-anim`)
 
-A compiled Rust bundle of six 60 FPS ANSI character-art and shaded-block (`░ ▒ ▓ █`) culinary terminal animations rendered in the **Ratatui Animation Studio TUI** over a **native transparent terminal background** (`Color::Reset`).
+A compiled Rust bundle of 60 FPS ANSI character-art and shaded-block (`░ ▒ ▓ █`) culinary terminal animations rendered in the **Ratatui Animation Studio TUI** over a **native transparent terminal background** (`Color::Reset`).
 
 ## Animations
 
@@ -35,7 +35,7 @@ food-anim ramen --palette miso --fps 60
 # List all animations and palettes
 food-anim --list
 
-# Cycle through all six animations every 15 seconds (n/p to skip, q/Esc to quit)
+# Cycle through every animation in the bundle every 15 seconds (n/p to skip, q/Esc to quit)
 food-anim --shuffle --interval 15
 
 # Pick a random animation
@@ -44,7 +44,7 @@ food-anim --random --duration 20
 
 ### Ratatui Studio Controls
 
-- `↑`/`↓`, `j`/`k`, or `1`–`6`: Select animation (updates live preview pane)
+- `↑`/`↓`, `j`/`k`: Select animation (updates live preview pane)
 - `←`/`→` or `p`: Cycle palette with live OKLab color swatches
 - `Enter` / `f`: Fullscreen mode (`i` toggles HUD, `Esc`/`q` returns to Studio)
 - `Space` / `-`/`+`: Pause/resume & adjust playback speed (`0.25×`..`2.50×`)

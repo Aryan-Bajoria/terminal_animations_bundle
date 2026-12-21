@@ -1,6 +1,6 @@
 # Gameplay Bundle — Rust + Ratatui Edition (`gameplay-anim`)
 
-A compiled Rust bundle of six 60 FPS ANSI character-art, cellular automata, and Braille 3D wireframe gameplay terminal animations rendered in a **Ratatui Animation Studio TUI** over a **native transparent terminal background** (`Color::Reset`).
+A compiled Rust bundle of 60 FPS ANSI character-art, cellular automata, and Braille 3D wireframe gameplay terminal animations rendered in a **Ratatui Animation Studio TUI** over a **native transparent terminal background** (`Color::Reset`).
 
 ## Animations
 
@@ -35,7 +35,7 @@ gameplay-anim dungeon --palette torchlight --fps 60
 # List all animations and palettes
 gameplay-anim --list
 
-# Cycle through all six animations every 15 seconds (n/p to skip, q/Esc to quit)
+# Cycle through every animation in the bundle every 15 seconds (n/p to skip, q/Esc to quit)
 gameplay-anim --shuffle --interval 15
 
 # Pick a random animation
@@ -44,7 +44,7 @@ gameplay-anim --random --duration 20
 
 ### Ratatui Studio Controls
 
-- `↑`/`↓`, `j`/`k`, or `1`–`6`: Select animation (updates live preview pane)
+- `↑`/`↓`, `j`/`k`: Select animation (updates live preview pane)
 - `←`/`→` or `p`: Cycle palette with live OKLab color swatches
 - `Enter` / `f`: Fullscreen mode (`i` toggles HUD, `Esc`/`q` returns to Studio)
 - `Space` / `-`/`+`: Pause/resume & adjust playback speed (`0.25×`..`2.50×`)

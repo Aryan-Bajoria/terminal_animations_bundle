@@ -3,7 +3,7 @@ name = "christmas-bundle"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Six 60 FPS ANSI & Ratatui festive Christmas terminal animations."
+description = "60 FPS ANSI & Ratatui festive Christmas terminal animations."
 
 [[bin]]
 name = "xmas-anim"

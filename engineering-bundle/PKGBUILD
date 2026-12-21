@@ -2,7 +2,7 @@
 pkgname=engineering-bundle
 pkgver=0.2.0
 pkgrel=1
-pkgdesc="Five 60 FPS ANSI & Ratatui engineering terminal animations over a transparent native background"
+pkgdesc="60 FPS ANSI & Ratatui engineering terminal animations over a transparent native background"
 arch=('x86_64' 'aarch64')
 url="https://github.com/Aryan-Bajoria/terminal_animations_bundle"
 license=('MIT')

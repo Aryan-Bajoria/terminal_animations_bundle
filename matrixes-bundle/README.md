@@ -1,6 +1,6 @@
 # Matrixes Bundle — Rust + Ratatui Edition (`matrixes-anim`)
 
-A compiled Rust bundle of six 60 FPS ANSI character-art, Braille sub-pixel, and ASCII wave-shader terminal animations rendered in a **Ratatui Animation Studio TUI** over a **native transparent terminal background** (`Color::Reset`).
+A compiled Rust bundle of 60 FPS ANSI character-art, Braille sub-pixel, and ASCII wave-shader terminal animations rendered in a **Ratatui Animation Studio TUI** over a **native transparent terminal background** (`Color::Reset`).
 
 ## Animations
 
@@ -40,7 +40,7 @@ matrixes-anim radar --palette sonar --fps 60
 # List all animations and palettes
 matrixes-anim --list
 
-# Cycle through all six animations every 15 seconds (n/p to skip, q/Esc to quit)
+# Cycle through every animation in the bundle every 15 seconds (n/p to skip, q/Esc to quit)
 matrixes-anim --shuffle --interval 15
 
 # Pick a random animation
@@ -49,7 +49,7 @@ matrixes-anim --random --duration 20
 
 ### Ratatui Studio Controls
 
-- `↑`/`↓`, `j`/`k`, or `1`–`6`: Select animation (updates live preview pane)
+- `↑`/`↓`, `j`/`k`: Select animation (updates live preview pane)
 - `←`/`→` or `p`: Cycle palette with live OKLab color swatches
 - `Enter` / `f`: Fullscreen mode (`i` toggles HUD, `Esc`/`q` returns to Studio)
 - `Space` / `-`/`+`: Pause/resume & adjust playback speed (`0.25×`..`2.50×`)

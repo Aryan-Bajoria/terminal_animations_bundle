@@ -3,7 +3,7 @@ name = "engineering-bundle"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Five 60 FPS ANSI & Ratatui engineering simulations (gears, CPU PCB, 3D wind tunnel, oscilloscope, FEA truss)."
+description = "60 FPS ANSI & Ratatui engineering simulations (gears, CPU PCB, 3D wind tunnel, oscilloscope, FEA truss)."
 
 [[bin]]
 name = "eng-anim"

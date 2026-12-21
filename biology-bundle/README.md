@@ -1,6 +1,6 @@
 # Biology Bundle — Rust + Ratatui Edition (`bio-anim`)
 
-A compiled Rust bundle of 12 60 FPS ANSI character-art, Braille-trace and shaded-block biology animations spanning molecular machinery, genetics and evolution, physiology, and ecology, rendered in a **Ratatui Animation Studio TUI** over a **native transparent terminal background** (`Color::Reset`).
+A compiled Rust bundle of 60 FPS ANSI character-art, Braille-trace and shaded-block biology animations spanning molecular machinery, genetics and evolution, physiology, and ecology, rendered in a **Ratatui Animation Studio TUI** over a **native transparent terminal background** (`Color::Reset`).
 
 ## Animations
 

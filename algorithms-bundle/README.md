@@ -1,6 +1,6 @@
 # Algorithms Bundle — Rust + Ratatui Edition (`algo-anim`)
 
-A compiled Rust bundle of 6 60 FPS ANSI algorithm visualizations covering pathfinding, sorting, data structures, graph algorithms and neural networks, each running the real algorithm live, rendered in a **Ratatui Animation Studio TUI** over a **native transparent terminal background** (`Color::Reset`).
+A compiled Rust bundle of 60 FPS ANSI algorithm visualizations covering pathfinding, sorting, data structures, graph algorithms and neural networks, each running the real algorithm live, rendered in a **Ratatui Animation Studio TUI** over a **native transparent terminal background** (`Color::Reset`).
 
 ## Animations
 

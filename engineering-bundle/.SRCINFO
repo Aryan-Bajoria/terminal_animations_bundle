@@ -1,5 +1,5 @@
 pkgbase = engineering-bundle
-	pkgdesc = Five 60 FPS ANSI & Ratatui engineering terminal animations over a transparent native background
+	pkgdesc = 60 FPS ANSI & Ratatui engineering terminal animations over a transparent native background
 	pkgver = 0.2.0
 	pkgrel = 1
 	url = https://github.com/Aryan-Bajoria/terminal_animations_bundle
