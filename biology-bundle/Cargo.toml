@@ -1,0 +1,17 @@
+[package]
+name = "biology-bundle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "60 FPS ANSI & Ratatui biology terminal animations: molecular machinery, genetics, physiology and ecology."
+
+[[bin]]
+name = "bio-anim"
+path = "src/main.rs"
+
+[[bin]]
+name = "biology-bundle"
+path = "src/bin/biology_bundle.rs"
+
+[dependencies]
+anim-core.workspace = true

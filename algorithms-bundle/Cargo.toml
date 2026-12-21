@@ -1,0 +1,17 @@
+[package]
+name = "algorithms-bundle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "60 FPS ANSI & Ratatui algorithm visualizations: pathfinding, sorting, data structures, graphs and neural networks."
+
+[[bin]]
+name = "algo-anim"
+path = "src/main.rs"
+
+[[bin]]
+name = "algorithms-bundle"
+path = "src/bin/algorithms_bundle.rs"
+
+[dependencies]
+anim-core.workspace = true

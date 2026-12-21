@@ -8,6 +8,8 @@ members = [
     "cats-bundle",
     "matrixes-bundle",
     "gameplay-bundle",
+    "biology-bundle",
+    "algorithms-bundle",
 ]
 resolver = "2"
 
@@ -30,6 +32,8 @@ food-bundle = { path = "food-bundle" }
 cats-bundle = { path = "cats-bundle" }
 matrixes-bundle = { path = "matrixes-bundle" }
 gameplay-bundle = { path = "gameplay-bundle" }
+biology-bundle = { path = "biology-bundle" }
+algorithms-bundle = { path = "algorithms-bundle" }
 
 [package]
 name = "anim-studio"
@@ -50,6 +54,8 @@ food-bundle.workspace = true
 cats-bundle.workspace = true
 matrixes-bundle.workspace = true
 gameplay-bundle.workspace = true
+biology-bundle.workspace = true
+algorithms-bundle.workspace = true
 
 [dev-dependencies]
 ratatui.workspace = true

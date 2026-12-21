@@ -5,15 +5,17 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
 [![60 FPS ANSI](https://img.shields.io/badge/render-60%20FPS%20DEC--2026-brightgreen.svg)](#architecture)
 
-A compiled Rust workspace of **35** flicker-free, **60 FPS** ANSI terminal animations powered by a **Ratatui Animation Studio TUI** (`anim-studio`, `xmas-anim`, `eng-anim`, `food-anim`, `cats-anim`, `matrixes-anim`, `gameplay-anim`)—combining living character art, selective shaded blocks (`░ ▒ ▓ █`), directional ASCII/Unicode contours, `2×4` Braille traces, and native Kitty pixel graphics over a **native transparent terminal background** (`Color::Reset`).
+A compiled Rust workspace of **53** flicker-free, **60 FPS** ANSI terminal animations powered by a **Ratatui Animation Studio TUI** (`anim-studio`, `xmas-anim`, `eng-anim`, `food-anim`, `cats-anim`, `matrixes-anim`, `gameplay-anim`, `bio-anim`, `algo-anim`)—combining living character art, selective shaded blocks (`░ ▒ ▓ █`), directional ASCII/Unicode contours, `2×4` Braille traces, and native Kitty pixel graphics over a **native transparent terminal background** (`Color::Reset`).
 
-- **`anim-studio`** — Unified Ratatui studio across **all 35 animations** with adaptive bundle filter tabs
+- **`anim-studio`** — Unified Ratatui studio across **all 53 animations** with adaptive bundle filter tabs
 - **[`christmas-bundle`](christmas-bundle/README.md)** (`xmas-anim` / `christmas-bundle`) — 6 festive Christmas animations
 - **[`engineering-bundle`](engineering-bundle/README.md)** (`eng-anim` / `engineering-bundle`) — 5 mechanical, electrical, aerospace, signal, and structural engineering simulations
 - **[`food-bundle`](food-bundle/README.md)** (`food-anim` / `food-bundle`) — 6 culinary and kitchen animations
 - **[`cats-bundle`](cats-bundle/README.md)** (`cats-anim` / `cats-bundle`) — 6 playful feline animations
 - **[`matrixes-bundle`](matrixes-bundle/README.md)** (`matrixes-anim` / `matrixes-bundle`) — 6 digital rain, circuit trace, wave plasma, and radar animations
 - **[`gameplay-bundle`](gameplay-bundle/README.md)** (`gameplay-anim` / `gameplay-bundle`) — 6 autonomous retro arcade & cellular simulation animations
+- **[`biology-bundle`](biology-bundle/README.md)** (`bio-anim` / `biology-bundle`) — 12 molecular, genetic, physiological and ecological biology animations
+- **[`algorithms-bundle`](algorithms-bundle/README.md)** (`algo-anim` / `algorithms-bundle`) — 6 live pathfinding, sorting, data structure, graph and neural network visualizations
 
 ---
 
@@ -22,7 +24,7 @@ A compiled Rust workspace of **35** flicker-free, **60 FPS** ANSI terminal anima
 Build and run directly with Cargo:
 
 ```bash
-# Unified Ratatui Animation Studio (all 35 animations, live preview + palette swatches)
+# Unified Ratatui Animation Studio (all 53 animations, live preview + palette swatches)
 cargo run --release --bin anim-studio
 
 # Christmas Bundle — Ratatui Studio or direct launch
@@ -48,6 +50,14 @@ cargo run --release --bin matrixes-anim -- binary
 # Gameplay Bundle — Ratatui Studio or direct launch
 cargo run --release --bin gameplay-anim
 cargo run --release --bin gameplay-anim -- dungeon
+
+# Biology Bundle — Ratatui Studio or direct launch
+cargo run --release --bin bio-anim
+cargo run --release --bin bio-anim -- cardiac
+
+# Algorithms Bundle — Ratatui Studio or direct launch
+cargo run --release --bin algo-anim
+cargo run --release --bin algo-anim -- sorting
 ```
 
 ### Install Locally via Cargo
@@ -60,14 +70,18 @@ cargo install --path food-bundle
 cargo install --path cats-bundle
 cargo install --path matrixes-bundle
 cargo install --path gameplay-bundle
+cargo install --path biology-bundle
+cargo install --path algorithms-bundle
 
-anim-studio     # unified 35-animation Ratatui Studio
+anim-studio     # unified 53-animation Ratatui Studio
 xmas-anim       # Christmas Ratatui Studio
 eng-anim        # Engineering Ratatui Studio
 food-anim       # Food Ratatui Studio
 cats-anim       # Cats Ratatui Studio
 matrixes-anim   # Matrixes Ratatui Studio
 gameplay-anim   # Gameplay Ratatui Studio
+bio-anim        # Biology Ratatui Studio
+algo-anim       # Algorithms Ratatui Studio
 ```
 
 ### Arch Linux (`makepkg` / AUR)
@@ -82,6 +96,8 @@ makepkg -p food-bundle/PKGBUILD -si
 makepkg -p cats-bundle/PKGBUILD -si
 makepkg -p matrixes-bundle/PKGBUILD -si
 makepkg -p gameplay-bundle/PKGBUILD -si
+makepkg -p biology-bundle/PKGBUILD -si
+makepkg -p algorithms-bundle/PKGBUILD -si
 ```
 
 ---
@@ -153,14 +169,42 @@ makepkg -p gameplay-bundle/PKGBUILD -si
 | `life` | Cellular Life Automaton | Conway's Game of Life with age-graded color gradients and clean re-seeding |
 | `defense` | Tower Defense Micro-Loop | Walled road from a spawn portal to a fortress, with waves of scouts, grunts and brutes shot down by rotating blaster (`◉`) and laser (`◈`) turrets |
 
+### Biology Bundle (`biology-bundle` / `bio-anim`)
+
+| Slug | Title | Description |
+| :--- | :--- | :--- |
+| `ribosome` | Transcription & Translation | DNA helix unzipped by RNA polymerase into an mRNA ticker; a ribosome steps codon by codon as tRNAs dock and the protein coils up |
+| `axon` | Saltatory Conduction | Action potentials leap node to node down a myelinated axon (`┥═══┝`) with Na⁺/K⁺ flux, a refractory tail, vesicle release and a live mV trace |
+| `atp` | ATP Synthase Turbine | Electron-transport complexes pump `+` protons across a bilayer; they trickle back through the spinning Fo rotor and the F1 head flashes `ADP + Pᵢ → ATP` |
+| `meiosis` | Meiosis & Crossing-Over | Homologs pair, swap segments at `╳` chiasmata and are hauled through two divisions into four recombinant haploid cells |
+| `drift` | Wright-Fisher Allele Drift | Stacked Muller streams contrast drift and selection across population sizes as alleles wander, fix, vanish or sweep |
+| `cladogram` | Phylogenetic Cladogram Growth | A tree of life grows across a Mya axis with mutation ticks, extinctions (`✕`) and convergent traits pulsing in matching accents |
+| `peristalsis` | Peristaltic Wave | Phase-lagged ring contractions push boluses down an esophagus above a metachronal carpet of cilia sweeping mucus to the pharynx |
+| `capillary` | Capillary Gas Exchange | Red cells fade scarlet → violet through a capillary as `O₂` diffuses into tissue mitochondria and `CO₂` returns, with a pO₂/pCO₂ gauge |
+| `cardiac` | Cardiac Conduction Loop | SA → AV → His → Purkinje firing on a Braille heart, with a ladder diagram, a P-QRS-T ECG and occasional PVCs |
+| `lotka` | Lotka-Volterra Phase Spirals | Hare/lynx time series beside a phase-space orbit over a flow field, shifting between closed cycles and damped spirals |
+| `epidemic` | Epidemic SIR Contagion | `·` susceptible, `!` infected and `+` recovered agents roam walled towns; outbreaks stall at a vaccinated herd-immunity town, charted live |
+| `mycelium` | Mycelial Anastomosis | Hyphae explore a nutrient bed, fuse into loops, thicken toward rich ground and fruit mushrooms while starved branches fade |
+
+### Algorithms Bundle (`algorithms-bundle` / `algo-anim`)
+
+| Slug | Title | Description |
+| :--- | :--- | :--- |
+| `pathfind` | Pathfinding Search Race | A*, Dijkstra, BFS and greedy best-first flood mazes and weighted terrain, racing side by side on wide terminals |
+| `sorting` | Sorting Algorithm Parade | Bubble, insertion, selection, quick, merge, heap, shell and radix sort with compare markers, swap arcs and live counters |
+| `structures` | Data Structures in Motion | AVL rotations, hash-table chaining and rehash, stack & queue, linked-list splices and heap sifts with gliding nodes |
+| `graphs` | Graph Algorithms | BFS, Dijkstra, Kruskal, DFS and Prim on a settling weighted graph with a live queue/heap/edge-list panel |
+| `neuralnet` | Neural Network Forward Pass | A trained MLP reads noisy 5×7 digits: pulses propagate layer by layer to a softmax bar chart, then gradients flow back |
+| `training` | Model Training | A tiny net trains live on moons, circles, XOR and spirals as its decision field sharpens and the loss curve falls |
+
 ---
 
 ## CLI & Ratatui Animation Studio Controls
 
-All seven binaries (`anim-studio`, `xmas-anim`, `eng-anim`, `food-anim`, `cats-anim`, `matrixes-anim`, `gameplay-anim`) share a unified `clap` CLI:
+All nine binaries (`anim-studio`, `xmas-anim`, `eng-anim`, `food-anim`, `cats-anim`, `matrixes-anim`, `gameplay-anim`, `bio-anim`, `algo-anim`) share a unified `clap` CLI:
 
 ```bash
-anim-studio --list                          # list all 35 slugs, modalities, and palettes
+anim-studio --list                          # list all 53 slugs, modalities, and palettes
 xmas-anim bauble --palette emerald          # run a specific animation & palette
 eng-anim --shuffle --interval 15            # cycle all animations in the bundle
 anim-studio --random --duration 20          # pick one animation at random

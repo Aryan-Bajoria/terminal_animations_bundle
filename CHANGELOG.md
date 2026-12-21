@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Two New Bundle Crates (18 New Animations, 53 Total)**:
+  - `biology-bundle` (`bio-anim`): `ribosome`, `axon`, `atp`, `meiosis`, `drift`, `cladogram`, `peristalsis`, `capillary`, `cardiac`, `lotka`, `epidemic`, `mycelium`
+  - `algorithms-bundle` (`algo-anim`): `pathfind`, `sorting`, `structures`, `graphs`, `neuralnet`, `training`
+  - The studio tab strip now holds 9 tabs; the studio render test checks every tab label at 170 columns and accepts either the full `Name (n)` or the compact `Name n` form.
 - **Four New Bundle Crates (24 New Animations, 35 Total)**:
   - `food-bundle` (`food-anim`): `ramen`, `skillet`, `pourover`, `sushi`, `popcorn`, `pizza`
   - `cats-bundle` (`cats-anim`): `napper`, `laser`, `loaf`, `ambush`, `fishbowl`, `yarn`

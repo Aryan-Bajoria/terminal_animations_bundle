@@ -48,6 +48,7 @@ CI (`.github/workflows/ci.yml`) runs fmt + clippy, then debug and release tests 
 **Bundle crates** (`*-bundle/`) all have the same shape:
 - `src/animations/<slug-ish>.rs` exports `pub const META: AnimationMeta` and `pub fn build(palette, &AirflowOpts) -> Result<Box<dyn Animation>, AnimError>`. Palettes are matched by name in the file, and the first palette is the default.
 - `src/animations/mod.rs` has `pub fn animations() -> Vec<AnimationMeta>` listing each `META` in display order, plus inline `#[cfg(test)]` audits (metadata, surface audit, size/time sweep, resize budget).
+- Simulation helpers (`SeededRng`, `sim_target`, `run_budgeted`, `resync_seed`) live in `gameplay-bundle`'s `animations/mod.rs` and in `animations/util.rs` of `biology-bundle` and `algorithms-bundle`. Stepped sims must cap catch-up: `tests/frame_budget.rs` jumps straight from t ≈ 0.5 to t = 600.
 - `src/main.rs` calls `anim_core::run_cli(title, &animations())`. `src/bin/<bundle>.rs` is an alias binary that just `include!("../main.rs")`.
 - `engineering-bundle`'s `airflow` (`wind_tunnel/`) is the outlier: a 3D software rasterizer with an OBJ/STL loader, Kitty pixel graphics (`flate2` + `base64`), and halfblock/braille fallbacks. Tests force the character path with `surf.is_preview = true`.
 

@@ -89,6 +89,14 @@ fn expected_tab_labels(all: &[AnimationMeta]) -> Vec<(String, usize)> {
     labels
 }
 
+/// The tab strip renders "Name (n)" when it has room and the compact "Name n" otherwise.
+fn has_tab_label(text: &str, compact: &str) -> bool {
+    let full = compact
+        .rsplit_once(' ')
+        .map(|(name, n)| format!("{name} ({n})"));
+    text.contains(compact) || full.is_some_and(|f| text.contains(&f))
+}
+
 #[test]
 fn registry_is_consistent() {
     let all = collect_all_animations();
@@ -133,7 +141,9 @@ fn ratatui_studio_renders_cleanly_at_80x24_and_120x40() {
     let expected_tab_labels = expected_tab_labels(&all);
     let all_label = expected_tab_labels[0].0.clone();
 
-    for (w, h) in [(80, 24), (120, 40)] {
+    // Every bundle tab label fits once the terminal is wide enough; narrower
+    // studios window the tab strip around the active tab instead.
+    for (w, h) in [(80, 24), (120, 40), (170, 40)] {
         let backend = TestBackend::new(w, h);
         let mut terminal = Terminal::new(backend).unwrap();
         let mut state = StudioState::new("Studio Test", &all, AirflowOpts::default(), None);
@@ -150,10 +160,10 @@ fn ratatui_studio_renders_cleanly_at_80x24_and_120x40() {
             text.contains("Search"),
             "search box squeezed out at {w}x{h}"
         );
-        if w >= 120 {
+        if w >= 170 {
             for (label, _) in &expected_tab_labels {
                 assert!(
-                    text.contains(label.as_str()),
+                    has_tab_label(&text, label),
                     "missing or clipped tab label {label:?} at {w}x{h}"
                 );
             }
@@ -205,7 +215,7 @@ fn ratatui_studio_renders_cleanly_at_80x24_and_120x40() {
         );
         state.show_help = false;
 
-        // Tab filtering & adaptive tab visibility across all 7 tabs
+        // Tab filtering & adaptive tab visibility across every tab
         for (expected_label, expected_count) in expected_tab_labels.iter().skip(1) {
             state.cycle_tab();
             assert_eq!(state.filtered.len(), *expected_count);
@@ -218,7 +228,7 @@ fn ratatui_studio_renders_cleanly_at_80x24_and_120x40() {
                 .map(|c| c.symbol())
                 .collect();
             assert!(
-                tab_text.contains(expected_label.as_str()),
+                has_tab_label(&tab_text, expected_label),
                 "active tab label {expected_label:?} missing/clipped at {w}x{h}"
             );
             assert!(

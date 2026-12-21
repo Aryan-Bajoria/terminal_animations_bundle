@@ -49,6 +49,16 @@ pub fn all_bundles() -> &'static [Bundle] {
             bin: "gameplay-anim",
             animations: gameplay_bundle::animations,
         },
+        Bundle {
+            name: "biology",
+            bin: "bio-anim",
+            animations: biology_bundle::animations,
+        },
+        Bundle {
+            name: "algorithms",
+            bin: "algo-anim",
+            animations: algorithms_bundle::animations,
+        },
     ];
     BUNDLES
 }
