@@ -51,12 +51,13 @@ eng-anim --random --duration 20
 
 ## 3D Wind Tunnel
 
-Select **3D Aerodynamic Wind Tunnel** (`3`) in the Studio and press `Enter` for Fullscreen (in the split-pane preview, `airflow` renders in high-speed ANSI half-blocks; in Fullscreen on Kitty/Ghostty, `--render auto` switches to native pixel graphics). Press `m` to cycle through the NACA 4417 wing, cow, car, sphere, and any OBJ/STL files in `${XDG_DATA_HOME:-~/.local/share}/eng-anim/models`.
+Select **3D Aerodynamic Wind Tunnel** (`3`) in the Studio and press `Enter` for Fullscreen (in the split-pane preview and on other terminals, `airflow` draws ANSI character art: pressure-coloured block-element bodies, `─ ╲ │ ╱` streamlines with gliding `→` arrowheads, and `~` wake turbulence; in Fullscreen on Kitty/Ghostty, `--render auto` switches to native pixel graphics). Press `m` to cycle through the NACA 4417 wing, cow, car, sphere, and any OBJ/STL files in `${XDG_DATA_HOME:-~/.local/share}/eng-anim/models`.
 
 ```bash
 eng-anim airflow --model cow --render pixels
 eng-anim airflow --model "path/to/my model.obj"
 eng-anim airflow --model model.stl --render braille
+eng-anim airflow --model car --render glyph
 eng-anim --model model.obj   # Preselect the wind tunnel in the Studio
 ```
 
@@ -68,6 +69,6 @@ Import geometry only; materials and textures are ignored. OBJ defaults to Y-up a
 | `[ ]` | Turn the model 90° relative to the wind |
 | `+ -` | Zoom |
 | `m` | Next model |
-| `r` | Cycle through native pixels (where supported), half-blocks, and Braille |
+| `r` | Cycle through native pixels (where supported), glyphs, half-blocks, and Braille |
 | `Space` | Pause or resume the flow |
 | `q` / `Esc` | Return to Studio / exit |

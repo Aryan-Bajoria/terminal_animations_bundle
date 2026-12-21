@@ -1,5 +1,6 @@
 pub mod camera;
 pub mod field;
+pub mod glyph;
 pub mod kitty;
 pub mod mesh;
 pub mod native;
@@ -18,6 +19,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use camera::{DEFAULT_AZ, DEFAULT_EL, DEFAULT_ZOOM};
 use field::{build_flow, Flow};
+use glyph::GlyphView;
 use kitty::KittyCanvas;
 use mesh::{discover_user_models, get_preset, load_model_file, prepare, Mesh, PRESET_NAMES};
 use native::PixelView;
@@ -186,6 +188,7 @@ impl ModelSource {
 #[allow(clippy::large_enum_variant)]
 enum ActiveView {
     Pixels(PixelView),
+    Glyph(GlyphView),
     Text(View),
 }
 
@@ -262,18 +265,23 @@ impl Tunnel {
         };
         if render_mode == RenderMode::Pixels && canvas.is_none() {
             return Err(AnimError::InvalidOption(
-                "native pixels require a Kitty-graphics terminal with color enabled; use --render halfblock or braille"
+                "native pixels require a Kitty-graphics terminal with color enabled; use --render glyph, halfblock or braille"
                     .to_string(),
             ));
         }
         let modes: Vec<RenderMode> = if canvas.is_some() {
             vec![
                 RenderMode::Pixels,
+                RenderMode::Glyph,
                 RenderMode::Halfblock,
                 RenderMode::Braille,
             ]
         } else {
-            vec![RenderMode::Halfblock, RenderMode::Braille]
+            vec![
+                RenderMode::Glyph,
+                RenderMode::Halfblock,
+                RenderMode::Braille,
+            ]
         };
         let (surface, stream, frame) = palette_defs(palette);
         let surface_lut = build_oklab_lut(surface, 64);
@@ -433,6 +441,8 @@ impl Tunnel {
                 let _ = write!(&mut self.hud.status, "HD {}×{}", size.0, size.1);
             } else if mode == RenderMode::Braille {
                 self.hud.status.push_str("BRAILLE");
+            } else if mode == RenderMode::Glyph {
+                self.hud.status.push_str("GLYPH");
             } else if surf.truecolor {
                 self.hud.status.push_str("TRUECOLOR");
             } else {
@@ -562,7 +572,7 @@ impl Animation for Tunnel {
         let mode = if surf.no_color {
             RenderMode::Braille
         } else if surf.is_preview && self.mode == RenderMode::Pixels {
-            RenderMode::Halfblock
+            RenderMode::Glyph
         } else {
             self.mode
         };
@@ -661,6 +671,19 @@ impl Animation for Tunnel {
                     )));
                 }
                 surf.clear_back(None);
+            } else if mode == RenderMode::Glyph {
+                self.view = Some(ActiveView::Glyph(GlyphView::new(
+                    &mesh,
+                    &flow,
+                    size.0,
+                    size.1,
+                    self.az,
+                    self.el,
+                    self.zoom,
+                    &self.surface_lut,
+                    &self.stream_lut,
+                    self.frame,
+                )));
             } else {
                 self.view = Some(ActiveView::Text(View::new(
                     &mesh,
@@ -703,6 +726,15 @@ impl Animation for Tunnel {
                     }
                 }
                 tv.write(surf, self.motion_t);
+            }
+            Some(ActiveView::Glyph(gv)) => {
+                if let Some(ref mut canvas) = self.canvas {
+                    if !surf.is_preview && canvas.has_live() {
+                        canvas.clear_into(surf.graphics_buf_mut());
+                        surf.set_graphics_cleanup(&[]);
+                    }
+                }
+                gv.write(surf, self.motion_t);
             }
             None => {}
         }
@@ -786,7 +818,11 @@ mod tests {
     fn presets_and_render_modes_work() {
         for preset in PRESET_NAMES {
             for pal in META.palettes {
-                for mode in [RenderMode::Halfblock, RenderMode::Braille] {
+                for mode in [
+                    RenderMode::Glyph,
+                    RenderMode::Halfblock,
+                    RenderMode::Braille,
+                ] {
                     let opts = AirflowOpts {
                         model: Some(preset.to_string()),
                         render: Some(mode),

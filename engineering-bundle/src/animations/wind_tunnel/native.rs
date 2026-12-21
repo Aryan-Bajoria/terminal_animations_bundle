@@ -819,6 +819,28 @@ fn arrow_pixels(stamps: &[Vec<(isize, f64)>], table: &[u32], ncolors: usize) -> 
 }
 
 fn pick_lines(lines: &[Vec<super::field::FlowPoint>]) -> Vec<(usize, f64)> {
+    pick_lines_with(
+        lines,
+        MAX_TUBES,
+        MAX_CONTEXT,
+        SEED_GAP,
+        CONTEXT_GAP,
+        CONTEXT_ALPHA,
+    )
+}
+
+/// Pick the streamlines worth drawing: "focus" lines that the body deflects or that run
+/// through the wake (up to `max_focus`, seeds at least `seed_gap` apart in y-z), plus a few
+/// undisturbed "context" lines (up to `max_context`, `context_gap` apart) drawn at
+/// `context_alpha`. Returns `(line index, tier alpha)` sorted by line index.
+pub(super) fn pick_lines_with(
+    lines: &[Vec<super::field::FlowPoint>],
+    max_focus: usize,
+    max_context: usize,
+    seed_gap: f64,
+    context_gap: f64,
+    context_alpha: f64,
+) -> Vec<(usize, f64)> {
     let mut scored: Vec<(f64, usize, f64, f64)> = Vec::new();
     for (li, line) in lines.iter().enumerate() {
         if line.len() < 4 {
@@ -839,19 +861,19 @@ fn pick_lines(lines: &[Vec<super::field::FlowPoint>]) -> Vec<(usize, f64)> {
     for (score, li, y, z) in scored {
         let focus = score >= FOCUS_SCORE;
         if focus {
-            if count_focus == MAX_TUBES {
+            if count_focus == max_focus {
                 continue;
             }
-        } else if count_context == MAX_CONTEXT {
+        } else if count_context == max_context {
             continue;
         }
-        let gap = if focus { SEED_GAP } else { CONTEXT_GAP };
+        let gap = if focus { seed_gap } else { context_gap };
         let gap2 = gap * gap;
         if chosen
             .iter()
             .all(|&(_, cy, cz, _)| (y - cy) * (y - cy) + (z - cz) * (z - cz) >= gap2)
         {
-            chosen.push((li, y, z, if focus { 1.0 } else { CONTEXT_ALPHA }));
+            chosen.push((li, y, z, if focus { 1.0 } else { context_alpha }));
             if focus {
                 count_focus += 1;
             } else {

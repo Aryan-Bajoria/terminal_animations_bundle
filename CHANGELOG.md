@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `gameplay-bundle` (`gameplay-anim`): `dungeon`, `warp`, `polygon`, `sand`, `life`, `defense`
 
 ### Changed
+- **Wind tunnel character-art mode**: `airflow` gains `--render glyph`, now the default outside Kitty/Ghostty and in the studio preview. Bodies are pressure-coloured cells whose outlines use the closest block-element shape; streamlines are `─ ╲ │ ╱` line glyphs (`~` in the wake) with arrow-headed comets that move with the local flow speed. The half-block mode also draws fewer, depth-faded streamlines. `airflow` now passes the same no-`▀` surface checks as every other animation.
 - **Single animation registry (L17)**: new `anim_studio` library (`src/lib.rs`) exposes `all_bundles()` / `all_animations()`; `anim-studio`, the integration tests, and `scripts/verify_bundles.py` (which now parses `--list` and discovers bundles from the workspace manifest) no longer hard-code bundle or animation counts.
 - **Leaner bundle crates (L18)**: dropped the unused `crossterm` dependency from the christmas, food, cats, matrixes and gameplay bundles; the alias binaries (`christmas-bundle`, ...) now `include!` the primary `src/main.rs` instead of duplicating it, and PKGBUILDs install the alias as a symlink.
 - **Packaging (L21)**: PKGBUILDs download the GitHub `v$pkgver` tag archive and run `cargo test` in `check()`; new root `PKGBUILD` for `anim-studio`.

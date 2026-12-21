@@ -5,9 +5,6 @@
 //! cells). `View::write` only copies the cached base rows and recomposes the cells touched by
 //! the animated streamline packets.
 
-use std::collections::HashMap;
-use std::f64::consts::TAU;
-
 use anim_core::{
     braille_char, hash2d, lerp_rgb, scale_rgb, AnimCell, Rgb, Surface, BRAILLE_BIT, EMPTY_CELL,
 };
@@ -15,18 +12,33 @@ use anim_core::{
 use super::camera::{Camera, Pt};
 use super::field::{Flow, X0, X1};
 use super::mesh::Mesh;
+use super::native::pick_lines_with;
 
 const PACKET: usize = 10;
-const BRIGHT_FROM: usize = 8;
+const BRIGHT_FROM: usize = 7;
 const SOLID_BODY_DOTS: u8 = 3;
 const WHITE: Rgb = (255, 255, 255);
 
-// Moving arrowheads along the streamlines, in pixel units per 180 columns.
-const ARROW_SPACING: f64 = 26.0;
-const ARROW_SPEED: f64 = 20.0;
-const ARROW_LEN: f64 = 3.2;
-const ARROW_ANGLE: f64 = 0.62;
-const ARROW_BINS: usize = 16;
+// Streamline selection for character cells (coarser than the native-pixel view).
+const MAX_FOCUS: usize = 30;
+const MAX_CONTEXT: usize = 8;
+const SEED_GAP: f64 = 0.13;
+const CONTEXT_GAP: f64 = 0.3;
+const CONTEXT_ALPHA: f64 = 0.5;
+
+// Brightness of the resting streamline and of a comet's tail compared with its head, and how
+// much far lines fade.
+const LINE_GAIN: f64 = 0.17;
+const TAIL_GAIN: f64 = 0.3;
+const DEPTH_FADE: f64 = 0.5;
+const GAIN_LEVELS: usize = 8;
+
+// Glowing comets ride the streamlines; distances are in pixels per 180 columns and time
+// follows the local flow speed, so comets bunch up where the air slows and stretch out where
+// it speeds up.
+const COMET_SPACING: f64 = 34.0;
+const COMET_SPEED: f64 = 36.0;
+const COMET_TRAIL: f64 = 12.0;
 
 struct LineData {
     pix: Vec<isize>,
@@ -35,48 +47,13 @@ struct LineData {
     ys: Vec<i32>,
     zs: Vec<f64>,
     wks: Vec<f64>,
+    tau: Vec<f64>,
     phase: f64,
-    cum: Vec<f64>,
-    bins: Vec<usize>,
 }
 
-fn arrow_stamps(length: f64) -> Vec<Vec<(i32, i32)>> {
-    let length = length.max(2.0);
-    let mut out = Vec::with_capacity(ARROW_BINS);
-    let steps = ((length * 2.5) as usize).max(3);
-    for b in 0..ARROW_BINS {
-        let ang = b as f64 * TAU / ARROW_BINS as f64;
-        let mut hits: HashMap<(i32, i32), f64> = HashMap::new();
-        for side in [-1.0_f64, 1.0] {
-            let bx = -(ang + side * ARROW_ANGLE).cos();
-            let by = -(ang + side * ARROW_ANGLE).sin();
-            for i in 0..=steps {
-                let t = length * i as f64 / steps as f64;
-                let x = bx * t;
-                let y = by * t;
-                let x0 = x.floor();
-                let y0 = y.floor();
-                let fx = x - x0;
-                let fy = y - y0;
-                let ix0 = x0 as i32;
-                let iy0 = y0 as i32;
-                for (ox, wx) in [(0_i32, 1.0 - fx), (1_i32, fx)] {
-                    for (oy, wy) in [(0_i32, 1.0 - fy), (1_i32, fy)] {
-                        let w = wx * wy * (2.2 / length.max(1.0));
-                        if w > 0.02 {
-                            *hits.entry((ix0 + ox, iy0 + oy)).or_insert(0.0) += w;
-                        }
-                    }
-                }
-            }
-        }
-        let pts = hits
-            .into_iter()
-            .filter_map(|(k, w)| if w > 0.3 { Some(k) } else { None })
-            .collect();
-        out.push(pts);
-    }
-    out
+#[inline]
+fn luma(c: Rgb) -> u32 {
+    2 * c.0 as u32 + 5 * c.1 as u32 + c.2 as u32
 }
 
 #[inline]
@@ -110,6 +87,136 @@ fn hb_cell(top: Option<Rgb>, bot: Option<Rgb>) -> AnimCell {
     }
 }
 
+/// Z-buffer the body's triangles into a `w`×`h` sample grid: depth into `zbuf`, lit pressure
+/// colour into `col` and the pressure ramp index (0..`lut.len()`) into `cp`. Samples the body
+/// does not cover keep `zbuf = ∞` and `col = None`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn rasterize_body(
+    cam: &Camera,
+    mesh: &Mesh,
+    flow: &Flow,
+    lut: &[Rgb],
+    w: usize,
+    h: usize,
+    zbuf: &mut [f64],
+    col: &mut [Option<Rgb>],
+    cp: &mut [u8],
+) {
+    let maxi = lut.len() - 1;
+    let cp_scale = maxi as f64 / 2.2;
+    let proj: Vec<Option<Pt>> = mesh.verts.iter().map(|&v| cam.project(v)).collect();
+    let eps = 1e-7;
+
+    for (ti, &(ia, ib, ic)) in mesh.tris.iter().enumerate() {
+        let (Some(pa), Some(pb), Some(pc)) = (proj[ia], proj[ib], proj[ic]) else {
+            continue;
+        };
+        let (x0, y0, z0) = pa;
+        let (x1, y1, z1) = pb;
+        let (x2, y2, z2) = pc;
+        let ymin = y0.min(y1).min(y2);
+        let ymax = y0.max(y1).max(y2);
+        let ry0 = ((ymin - 0.5).ceil() as isize).max(0);
+        let ry1 = ((ymax - 0.5).floor() as isize).min(h as isize - 1);
+        if ry0 > ry1 || x0.max(x1).max(x2) < 0.0 || x0.min(x1).min(x2) > w as f64 {
+            continue;
+        }
+        let area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+        if area > -1e-12 && area < 1e-12 {
+            continue;
+        }
+        let inv = 1.0 / area;
+        let a1 = (y2 - y0) * inv;
+        let b1 = -(x2 - x0) * inv;
+        let c1 = (y0 * (x2 - x0) - x0 * (y2 - y0)) * inv;
+        let a2 = -(y1 - y0) * inv;
+        let b2 = (x1 - x0) * inv;
+        let c2 = (x0 * (y1 - y0) - y0 * (x1 - x0)) * inv;
+        let a0 = -(a1 + a2);
+        let b0 = -(b1 + b2);
+        let c0 = 1.0 - c1 - c2;
+
+        let cps = flow.corner_cp[ti];
+        let lums = flow.corner_lum[ti];
+        let za = a0 * z0 + a1 * z1 + a2 * z2;
+        let zb_ = b0 * z0 + b1 * z1 + b2 * z2;
+        let zc_ = c0 * z0 + c1 * z1 + c2 * z2;
+        let k0 = (cps.0 + 1.2) * cp_scale;
+        let k1 = (cps.1 + 1.2) * cp_scale;
+        let k2 = (cps.2 + 1.2) * cp_scale;
+        let pa_ = a0 * k0 + a1 * k1 + a2 * k2;
+        let pb_ = b0 * k0 + b1 * k1 + b2 * k2;
+        let pc_ = c0 * k0 + c1 * k1 + c2 * k2;
+        let la = a0 * lums.0 + a1 * lums.1 + a2 * lums.2;
+        let lb = b0 * lums.0 + b1 * lums.1 + b2 * lums.2;
+        let lc = c0 * lums.0 + c1 * lums.1 + c2 * lums.2;
+
+        let edges = [(a0, b0, c0), (a1, b1, c1), (a2, b2, c2)];
+        for y in ry0..=ry1 {
+            let py = y as f64 + 0.5;
+            let mut lo = f64::NEG_INFINITY;
+            let mut hi = f64::INFINITY;
+            let mut ok = true;
+            for &(a, b, c) in &edges {
+                let base = b * py + c + eps;
+                if a > 1e-12 {
+                    let v = -base / a;
+                    if v > lo {
+                        lo = v;
+                    }
+                } else if a < -1e-12 {
+                    let v = -base / a;
+                    if v < hi {
+                        hi = v;
+                    }
+                } else if base < 0.0 {
+                    ok = false;
+                    break;
+                }
+            }
+            if !ok || lo > hi {
+                continue;
+            }
+            let xs = if lo > f64::NEG_INFINITY {
+                ((lo - 0.5).ceil() as isize).max(0)
+            } else {
+                0
+            };
+            let xe = if hi < f64::INFINITY {
+                ((hi - 0.5).floor() as isize).min(w as isize - 1)
+            } else {
+                w as isize - 1
+            };
+            if xs > xe {
+                continue;
+            }
+            let px = xs as f64 + 0.5;
+            let mut z = za * px + zb_ * py + zc_;
+            let mut ci = pa_ * px + pb_ * py + pc_;
+            let mut lm = la * px + lb * py + lc;
+            let row = y as usize * w;
+            for x in xs..=xe {
+                let idx = row + x as usize;
+                if z < zbuf[idx] {
+                    zbuf[idx] = z;
+                    let i = (ci as isize).clamp(0, maxi as isize) as usize;
+                    cp[idx] = i.min(255) as u8;
+                    let c3 = lut[i];
+                    let l = lm.clamp(0.0, 1.0);
+                    col[idx] = Some((
+                        (c3.0 as f64 * l + 0.5) as u8,
+                        (c3.1 as f64 * l + 0.5) as u8,
+                        (c3.2 as f64 * l + 0.5) as u8,
+                    ));
+                }
+                z += za;
+                ci += pa_;
+                lm += la;
+            }
+        }
+    }
+}
+
 pub struct View {
     cols: usize,
     braille: bool,
@@ -121,7 +228,6 @@ pub struct View {
     zbuf: Vec<f64>,
     col: Vec<Option<Rgb>>,
     cam: Camera,
-    stamps: Vec<Vec<(i32, i32)>>,
     tbl: Vec<[Rgb; PACKET]>,
     pk: Vec<usize>,
     ptop: Vec<usize>,
@@ -158,7 +264,6 @@ impl View {
         let h = area_rows * sy;
         let amp = sx as f64;
         let cam = Camera::new(w, h, az, el, zoom);
-        let stamps = arrow_stamps(ARROW_LEN * cols as f64 / 180.0);
 
         let mut view = Self {
             cols,
@@ -171,7 +276,6 @@ impl View {
             zbuf: vec![f64::INFINITY; w * h],
             col: vec![None; w * h],
             cam,
-            stamps,
             tbl: Vec::new(),
             pk: Vec::new(),
             ptop: Vec::new(),
@@ -202,117 +306,21 @@ impl View {
 
     fn build_body(&mut self, mesh: &Mesh, flow: &Flow, lut: &[Rgb]) {
         let (w, h) = (self.w, self.h);
-        let maxi = lut.len() - 1;
-        let cp_scale = maxi as f64 / 2.2;
-        let proj: Vec<Option<Pt>> = mesh.verts.iter().map(|&v| self.cam.project(v)).collect();
-        let eps = 1e-7;
-
-        for (ti, &(ia, ib, ic)) in mesh.tris.iter().enumerate() {
-            let (Some(pa), Some(pb), Some(pc)) = (proj[ia], proj[ib], proj[ic]) else {
-                continue;
-            };
-            let (x0, y0, z0) = pa;
-            let (x1, y1, z1) = pb;
-            let (x2, y2, z2) = pc;
-            let ymin = y0.min(y1).min(y2);
-            let ymax = y0.max(y1).max(y2);
-            let ry0 = ((ymin - 0.5).ceil() as isize).max(0);
-            let ry1 = ((ymax - 0.5).floor() as isize).min(h as isize - 1);
-            if ry0 > ry1 || x0.max(x1).max(x2) < 0.0 || x0.min(x1).min(x2) > w as f64 {
-                continue;
-            }
-            let area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
-            if area > -1e-12 && area < 1e-12 {
-                continue;
-            }
-            let inv = 1.0 / area;
-            let a1 = (y2 - y0) * inv;
-            let b1 = -(x2 - x0) * inv;
-            let c1 = (y0 * (x2 - x0) - x0 * (y2 - y0)) * inv;
-            let a2 = -(y1 - y0) * inv;
-            let b2 = (x1 - x0) * inv;
-            let c2 = (x0 * (y1 - y0) - y0 * (x1 - x0)) * inv;
-            let a0 = -(a1 + a2);
-            let b0 = -(b1 + b2);
-            let c0 = 1.0 - c1 - c2;
-
-            let cps = flow.corner_cp[ti];
-            let lums = flow.corner_lum[ti];
-            let za = a0 * z0 + a1 * z1 + a2 * z2;
-            let zb_ = b0 * z0 + b1 * z1 + b2 * z2;
-            let zc_ = c0 * z0 + c1 * z1 + c2 * z2;
-            let k0 = (cps.0 + 1.2) * cp_scale;
-            let k1 = (cps.1 + 1.2) * cp_scale;
-            let k2 = (cps.2 + 1.2) * cp_scale;
-            let pa_ = a0 * k0 + a1 * k1 + a2 * k2;
-            let pb_ = b0 * k0 + b1 * k1 + b2 * k2;
-            let pc_ = c0 * k0 + c1 * k1 + c2 * k2;
-            let la = a0 * lums.0 + a1 * lums.1 + a2 * lums.2;
-            let lb = b0 * lums.0 + b1 * lums.1 + b2 * lums.2;
-            let lc = c0 * lums.0 + c1 * lums.1 + c2 * lums.2;
-
-            let edges = [(a0, b0, c0), (a1, b1, c1), (a2, b2, c2)];
-            for y in ry0..=ry1 {
-                let py = y as f64 + 0.5;
-                let mut lo = f64::NEG_INFINITY;
-                let mut hi = f64::INFINITY;
-                let mut ok = true;
-                for &(a, b, c) in &edges {
-                    let base = b * py + c + eps;
-                    if a > 1e-12 {
-                        let v = -base / a;
-                        if v > lo {
-                            lo = v;
-                        }
-                    } else if a < -1e-12 {
-                        let v = -base / a;
-                        if v < hi {
-                            hi = v;
-                        }
-                    } else if base < 0.0 {
-                        ok = false;
-                        break;
-                    }
-                }
-                if !ok || lo > hi {
-                    continue;
-                }
-                let xs = if lo > f64::NEG_INFINITY {
-                    ((lo - 0.5).ceil() as isize).max(0)
-                } else {
-                    0
-                };
-                let xe = if hi < f64::INFINITY {
-                    ((hi - 0.5).floor() as isize).min(w as isize - 1)
-                } else {
-                    w as isize - 1
-                };
-                if xs > xe {
-                    continue;
-                }
-                let px = xs as f64 + 0.5;
-                let mut z = za * px + zb_ * py + zc_;
-                let mut ci = pa_ * px + pb_ * py + pc_;
-                let mut lm = la * px + lb * py + lc;
-                let row = y as usize * w;
-                for x in xs..=xe {
-                    let idx = row + x as usize;
-                    if z < self.zbuf[idx] {
-                        self.zbuf[idx] = z;
-                        self.kind[idx] = 1;
-                        let i = (ci as isize).clamp(0, maxi as isize) as usize;
-                        let c3 = lut[i];
-                        let l = lm.clamp(0.0, 1.0);
-                        self.col[idx] = Some((
-                            (c3.0 as f64 * l + 0.5) as u8,
-                            (c3.1 as f64 * l + 0.5) as u8,
-                            (c3.2 as f64 * l + 0.5) as u8,
-                        ));
-                    }
-                    z += za;
-                    ci += pa_;
-                    lm += la;
-                }
+        let mut cp = vec![0u8; w * h];
+        rasterize_body(
+            &self.cam,
+            mesh,
+            flow,
+            lut,
+            w,
+            h,
+            &mut self.zbuf,
+            &mut self.col,
+            &mut cp,
+        );
+        for (kind, z) in self.kind.iter_mut().zip(&self.zbuf) {
+            if z.is_finite() {
+                *kind = 1;
             }
         }
     }
@@ -390,7 +398,7 @@ impl View {
     }
 
     fn build_floor(&mut self, frame: Rgb) {
-        let color = scale_rgb(frame, 0.43);
+        let color = scale_rgb(frame, 0.3);
         for i in 0..14 {
             let x = -1.0 + 0.25 * i as f64;
             self.floor_segment((x, 0.0, -0.9), (x, 0.0, 0.9), color);
@@ -402,18 +410,22 @@ impl View {
     }
 
     fn build_packet_table(&mut self, lut: &[Rgb]) {
-        let mut tbl = Vec::with_capacity(lut.len() * 2);
+        // One comet ramp per (stream colour, gain level): a dim tail that brightens towards a
+        // white-hot head.
+        let mut tbl = Vec::with_capacity(lut.len() * GAIN_LEVELS);
         for &c in lut {
-            for gain in [0.49_f64, 0.93] {
+            for g in 0..GAIN_LEVELS {
+                let gain = (g + 1) as f64 / GAIN_LEVELS as f64;
                 let mut ramp = [(0, 0, 0); PACKET];
                 for (k, slot) in ramp.iter_mut().enumerate() {
                     let e = (k + 1) as f64 / PACKET as f64;
                     let s = if k >= BRIGHT_FROM {
-                        lerp_rgb(c, WHITE, gain * 0.24)
+                        let hot = (k + 1 - BRIGHT_FROM) as f64 / (PACKET - BRIGHT_FROM) as f64;
+                        lerp_rgb(c, WHITE, 0.32 * hot * gain)
                     } else {
                         c
                     };
-                    *slot = scale_rgb(s, gain * (0.47 + 0.53 * e));
+                    *slot = scale_rgb(s, gain * (TAIL_GAIN + (1.0 - TAIL_GAIN) * e * e));
                 }
                 tbl.push(ramp);
             }
@@ -444,28 +456,49 @@ impl View {
         let (w, h) = (self.w, self.h);
         let maxi = lut.len() - 1;
         let limit = 4.0 * (w + h) as f64;
-        let base_colors: Vec<Rgb> = lut
-            .iter()
-            .flat_map(|&c| [scale_rgb(c, 0.16), scale_rgb(c, 0.27)])
-            .collect();
-        let mut lines = Vec::new();
-        let ang = TAU / ARROW_BINS as f64;
+        let max_focus = (h / 4).clamp(10, MAX_FOCUS);
 
-        for (li, line) in flow.streamlines.iter().enumerate() {
-            if (li % 3 != 0) && !line.iter().any(|p| (p.3 - 1.0).abs() > 0.13 || p.4 > 0.16) {
-                continue;
-            }
+        struct Raw {
+            li: usize,
+            tier: f64,
+            pix: Vec<isize>,
+            xs: Vec<i32>,
+            ys: Vec<i32>,
+            zs: Vec<f64>,
+            cis: Vec<usize>,
+            wks: Vec<f64>,
+            tau: Vec<f64>,
+        }
+        let mut raws: Vec<Raw> = Vec::new();
+        let (mut zmin, mut zmax) = (f64::INFINITY, f64::NEG_INFINITY);
+
+        let picked = pick_lines_with(
+            &flow.streamlines,
+            max_focus,
+            MAX_CONTEXT,
+            SEED_GAP,
+            CONTEXT_GAP,
+            CONTEXT_ALPHA,
+        );
+        for (li, tier) in picked {
+            let line = &flow.streamlines[li];
             let pts: Vec<Option<Pt>> = line
                 .iter()
                 .map(|p| self.cam.project((p.0, p.1, p.2)))
                 .collect();
-            let mut pix: Vec<isize> = Vec::new();
-            let mut xs: Vec<i32> = Vec::new();
-            let mut ys: Vec<i32> = Vec::new();
-            let mut zs: Vec<f64> = Vec::new();
-            let mut cis: Vec<usize> = Vec::new();
-            let mut wks: Vec<f64> = Vec::new();
+            let mut raw = Raw {
+                li,
+                tier,
+                pix: Vec::new(),
+                xs: Vec::new(),
+                ys: Vec::new(),
+                zs: Vec::new(),
+                cis: Vec::new(),
+                wks: Vec::new(),
+                tau: Vec::new(),
+            };
             let mut last = (-1_000_000_000_i32, -1_000_000_000_i32);
+            let mut tau = 0.0;
 
             for a in 0..(line.len() - 1) {
                 let (Some(pa), Some(pb)) = (pts[a], pts[a + 1]) else {
@@ -485,14 +518,16 @@ impl View {
                 let n = (dx.abs().max(dy.abs()) as usize) + 1;
                 let speed = line[a].3;
                 let wk = line[a].4;
-                let ci = 2 * (((speed - 0.2) / 1.2).clamp(0.0, 1.0) * maxi as f64) as usize;
-                let active = (speed - 1.0).abs() > 0.09 || wk > 0.10;
+                let ci = (((speed - 0.2) / 1.2).clamp(0.0, 1.0) * maxi as f64) as usize;
+                // Pixel step divided by the local speed: comets advance uniformly in `tau`.
+                let dtau = dx.hypot(dy) / n as f64 / speed.max(0.15);
                 let dz = pb.2 - pa.2;
                 let end_i = if a == line.len() - 2 { n + 1 } else { n };
                 for i in 0..end_i {
                     let t = i as f64 / n as f64;
                     let x = (pa.0 + dx * t).floor() as i32;
                     let y = (pa.1 + dy * t).floor() as i32;
+                    tau += dtau;
                     if (x, y) == last {
                         continue;
                     }
@@ -504,57 +539,54 @@ impl View {
                         let zb = self.zbuf[q];
                         if zb.is_infinite() || z < zb - 0.01 {
                             idx = q as isize;
+                            zmin = zmin.min(z);
+                            zmax = zmax.max(z);
                         }
                     }
-                    pix.push(idx);
-                    xs.push(x);
-                    ys.push(y);
-                    zs.push(z);
-                    let add_one = usize::from(active && idx >= 0 && self.kind[idx as usize] != 1);
-                    cis.push(ci + add_one);
-                    wks.push(wk);
+                    raw.pix.push(idx);
+                    raw.xs.push(x);
+                    raw.ys.push(y);
+                    raw.zs.push(z);
+                    raw.cis.push(ci);
+                    raw.wks.push(wk);
+                    raw.tau.push(tau);
                 }
             }
-            if pix.len() < 2 {
-                continue;
+            if raw.pix.len() >= 2 {
+                raws.push(raw);
             }
-            for (j, &idx) in pix.iter().enumerate() {
+        }
+
+        let zspan = if zmax > zmin { zmax - zmin } else { 1.0 };
+        let mut lines = Vec::with_capacity(raws.len());
+        for raw in raws {
+            let mut ramps = Vec::with_capacity(raw.pix.len());
+            for (j, &idx) in raw.pix.iter().enumerate() {
+                // Near lines bright, far lines faded; context lines dimmer still.
+                let depth = ((raw.zs[j] - zmin) / zspan).clamp(0.0, 1.0);
+                let gain = raw.tier * (1.0 - DEPTH_FADE * depth);
+                let g = ((gain * GAIN_LEVELS as f64).ceil() as usize).clamp(1, GAIN_LEVELS) - 1;
+                let ramp = raw.cis[j] * GAIN_LEVELS + g;
+                ramps.push(ramp);
                 if idx >= 0 && self.kind[idx as usize] != 1 {
-                    self.kind[idx as usize] = 2;
-                    self.col[idx as usize] = Some(base_colors[cis[j]]);
-                }
-            }
-            let n_pts = xs.len();
-            let mut cum = Vec::with_capacity(n_pts);
-            cum.push(0.0);
-            let mut bins = Vec::with_capacity(n_pts);
-            for j in 0..n_pts {
-                if j > 0 {
-                    let dx = (xs[j].saturating_sub(xs[j - 1])) as f64;
-                    let dy = (ys[j].saturating_sub(ys[j - 1])) as f64;
-                    cum.push(cum[j - 1] + dx.hypot(dy));
-                }
-                let a = if j > 1 { j - 2 } else { 0 };
-                let b = if j + 2 < n_pts { j + 2 } else { n_pts - 1 };
-                let tx = xs[b].saturating_sub(xs[a]);
-                let ty = ys[b].saturating_sub(ys[a]);
-                if tx == 0 && ty == 0 {
-                    bins.push(bins.last().copied().unwrap_or(0));
-                } else {
-                    let raw_bin = ((ty as f64).atan2(tx as f64) / ang).round() as i32;
-                    bins.push(raw_bin.rem_euclid(ARROW_BINS as i32) as usize);
+                    let q = idx as usize;
+                    let c = scale_rgb(lut[raw.cis[j]], LINE_GAIN * gain);
+                    let keep = self.kind[q] == 2 && self.col[q].is_some_and(|o| luma(o) >= luma(c));
+                    if !keep {
+                        self.kind[q] = 2;
+                        self.col[q] = Some(c);
+                    }
                 }
             }
             lines.push(LineData {
-                pix,
-                ramps: cis,
-                xs,
-                ys,
-                zs,
-                wks,
-                phase: hash2d(li as i32, 7, 3) * ARROW_SPACING,
-                cum,
-                bins,
+                pix: raw.pix,
+                ramps,
+                xs: raw.xs,
+                ys: raw.ys,
+                zs: raw.zs,
+                wks: raw.wks,
+                tau: raw.tau,
+                phase: hash2d(raw.li as i32, 7, 3),
             });
         }
         self.lines = lines;
@@ -656,65 +688,89 @@ impl View {
             }
         }
         self.ov_keys.clear();
+        if !t.is_finite() {
+            return;
+        }
 
         let (w, h) = (self.w, self.h);
         let k = w as f64 / 180.0;
-        let speed = ARROW_SPEED * k;
-        let spacing = (ARROW_SPACING * k).max(8.0);
+        let speed = COMET_SPEED * k;
+        let spacing = (COMET_SPACING * k).max(10.0);
+        let trail = ((COMET_TRAIL * k).round() as usize).clamp(4, 3 * PACKET);
+        let travel = (t * speed).rem_euclid(spacing * 1024.0);
 
         for (li, line) in self.lines.iter().enumerate() {
-            let total = *line.cum.last().unwrap_or(&0.0);
-            let n = line.cum.len();
-            let mut pos = (t * speed + line.phase).rem_euclid(spacing);
+            let total = *line.tau.last().unwrap_or(&0.0);
+            let n = line.tau.len();
+            let mut pos = (travel + line.phase * spacing).rem_euclid(spacing);
             while pos < total {
-                let s = line.cum.partition_point(|&v| v < pos);
-                if s >= n {
+                let head = line.tau.partition_point(|&v| v < pos);
+                if head >= n {
                     break;
                 }
-                if line.pix[s] != -1 {
-                    let mut x0 = line.xs[s];
-                    let mut y0 = line.ys[s];
-                    let wobble = line.wks[s];
-                    if wobble > 0.05 {
-                        x0 = x0.saturating_add(
+                let first = head.saturating_sub(trail - 1);
+                for j in first..=head {
+                    // Head is the hottest slot of the ramp, the tail end the coolest.
+                    let behind = (head - j) as f64 / (trail - 1) as f64;
+                    let slot =
+                        (((1.0 - behind) * (PACKET - 1) as f64).round() as usize).min(PACKET - 1);
+                    let color = self.tbl[line.ramps[j]][slot];
+                    let wobble = line.wks[j];
+                    let q = if wobble > 0.05 {
+                        // Turbulent wake: comets shiver around their streamline.
+                        let x = line.xs[j].saturating_add(
                             (wobble
                                 * 2.2
                                 * self.amp
-                                * (t * 5.3 + s as f64 * 0.45 + li as f64).sin())
+                                * (t * 5.3 + j as f64 * 0.45 + li as f64).sin())
                             .round() as i32,
                         );
-                        y0 = y0.saturating_add(
+                        let y = line.ys[j].saturating_add(
                             (wobble
                                 * 1.6
                                 * self.amp
-                                * (t * 4.1 + s as f64 * 0.38 + li as f64 * 1.7).cos())
+                                * (t * 4.1 + j as f64 * 0.38 + li as f64 * 1.7).cos())
                             .round() as i32,
                         );
-                    }
-                    let z = line.zs[s];
-                    let color = self.tbl[line.ramps[s]][PACKET - 1];
-                    for &(dx, dy) in &self.stamps[line.bins[s]] {
-                        let ox = x0.saturating_add(dx);
-                        let oy = y0.saturating_add(dy);
-                        if ox >= 0 && ox < w as i32 && oy >= 0 && oy < h as i32 {
-                            let q = oy as usize * w + ox as usize;
-                            let zb = self.zbuf[q];
-                            if zb.is_infinite() || z < zb - 0.01 {
-                                let key = if self.braille {
-                                    let v = self.pk[q];
-                                    let cell_key = v >> 8;
-                                    self.ov_bits[cell_key] |= (v & 255) as u8;
-                                    cell_key
-                                } else {
-                                    q
-                                };
-                                if self.ov_col[key].is_none() {
-                                    self.ov_keys.push(key);
-                                }
-                                self.ov_col[key] = Some(color);
+                        if x < 0 || x >= w as i32 || y < 0 || y >= h as i32 {
+                            continue;
+                        }
+                        let q = y as usize * w + x as usize;
+                        let zb = self.zbuf[q];
+                        if !(zb.is_infinite() || line.zs[j] < zb - 0.01) {
+                            continue;
+                        }
+                        q
+                    } else if line.pix[j] >= 0 {
+                        line.pix[j] as usize
+                    } else {
+                        continue;
+                    };
+                    let key = if self.braille {
+                        let v = self.pk[q];
+                        let cell_key = v >> 8;
+                        self.ov_bits[cell_key] |= (v & 255) as u8;
+                        cell_key
+                    } else {
+                        q
+                    };
+                    // Lighten blend: comets glow over the body and other lines, never darken them.
+                    let under = match self.ov_col[key] {
+                        Some(prev) => prev,
+                        None => {
+                            self.ov_keys.push(key);
+                            if self.braille {
+                                (0, 0, 0)
+                            } else {
+                                self.col[q].unwrap_or((0, 0, 0))
                             }
                         }
-                    }
+                    };
+                    self.ov_col[key] = Some((
+                        under.0.max(color.0),
+                        under.1.max(color.1),
+                        under.2.max(color.2),
+                    ));
                 }
                 pos += spacing;
             }

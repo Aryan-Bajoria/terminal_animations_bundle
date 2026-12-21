@@ -49,27 +49,15 @@ fn audit_animation(meta: &AnimationMeta, braille: bool) {
     }
 
     let bg_none_pct = (bg_none_cells as f64 / total_cells.max(1) as f64) * 100.0;
-    let half_pixel_mode = meta.slug == "airflow" && !braille;
-
-    if half_pixel_mode {
-        assert!(
-            half_blocks > 0 && bg_none_pct >= 60.0,
-            "{} halfblock check failed: halfblocks={}, bg_none={:.1}%",
-            meta.slug,
-            half_blocks,
-            bg_none_pct
-        );
-    } else {
-        let min_bg = if braille { 100.0 } else { 95.0 };
-        assert!(
-            half_blocks == 0 && bg_none_pct >= min_bg,
-            "{} (braille={}) cell check failed: halfblocks={}, bg_none={:.1}%",
-            meta.slug,
-            braille,
-            half_blocks,
-            bg_none_pct
-        );
-    }
+    let min_bg = if braille { 100.0 } else { 95.0 };
+    assert!(
+        half_blocks == 0 && bg_none_pct >= min_bg,
+        "{} (braille={}) cell check failed: halfblocks={}, bg_none={:.1}%",
+        meta.slug,
+        braille,
+        half_blocks,
+        bg_none_pct
+    );
 
     assert!(
         attrs_seen.len() >= 2,

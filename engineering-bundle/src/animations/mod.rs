@@ -141,12 +141,13 @@ mod tests {
     }
 
     fn check_surface(slug: &str, s: &Surface) {
-        let halfblock_renderer = slug == "airflow";
+        // The wind tunnel keeps the body colour behind arrowheads that pass in front of it.
+        let body_backed_glyphs = slug == "airflow";
         for c in &s.cells {
-            if !halfblock_renderer {
+            if !body_backed_glyphs {
                 assert!(c.bg.is_none(), "{slug}: background colour set");
-                assert_ne!(c.glyph, '\u{2580}', "{slug}: emitted U+2580");
             }
+            assert_ne!(c.glyph, '\u{2580}', "{slug}: emitted U+2580");
             assert!(
                 !('\u{E000}'..='\u{F8FF}').contains(&c.glyph),
                 "{slug}: private-use glyph"

@@ -46,17 +46,25 @@ pub enum RenderMode {
     #[default]
     Auto,
     Pixels,
+    Glyph,
     Halfblock,
     Braille,
 }
 
 impl RenderMode {
-    pub const ALL: [Self; 4] = [Self::Auto, Self::Pixels, Self::Halfblock, Self::Braille];
+    pub const ALL: [Self; 5] = [
+        Self::Auto,
+        Self::Pixels,
+        Self::Glyph,
+        Self::Halfblock,
+        Self::Braille,
+    ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Auto => "auto",
             Self::Pixels => "pixels",
+            Self::Glyph => "glyph",
             Self::Halfblock => "halfblock",
             Self::Braille => "braille",
         }
@@ -65,7 +73,8 @@ impl RenderMode {
     pub const fn next(self) -> Self {
         match self {
             Self::Auto => Self::Pixels,
-            Self::Pixels => Self::Halfblock,
+            Self::Pixels => Self::Glyph,
+            Self::Glyph => Self::Halfblock,
             Self::Halfblock => Self::Braille,
             Self::Braille => Self::Auto,
         }
@@ -85,10 +94,11 @@ impl FromStr for RenderMode {
         match s.trim().to_ascii_lowercase().as_str() {
             "auto" => Ok(Self::Auto),
             "pixels" => Ok(Self::Pixels),
+            "glyph" => Ok(Self::Glyph),
             "halfblock" => Ok(Self::Halfblock),
             "braille" => Ok(Self::Braille),
             other => Err(AnimError::InvalidOption(format!(
-                "invalid --render mode {other:?} (expected auto, pixels, halfblock, or braille)"
+                "invalid --render mode {other:?} (expected auto, pixels, glyph, halfblock, or braille)"
             ))),
         }
     }
