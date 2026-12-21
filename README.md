@@ -151,7 +151,7 @@ makepkg -p gameplay-bundle/PKGBUILD -si
 | `polygon` | Bouncing Wireframe Polygon | Rotating 3D wireframe polyhedron bouncing off terminal walls and shifting colors |
 | `sand` | Gravity Sand & Falling Powder | Cellular automata with pouring sand, water, and fire interacting around obstacles |
 | `life` | Cellular Life Automaton | Conway's Game of Life with age-graded color gradients and clean re-seeding |
-| `defense` | Tower Defense Micro-Loop | Winding path with marching waves intercepted by automated turrets (`T`) |
+| `defense` | Tower Defense Micro-Loop | Walled road from a spawn portal to a fortress, with waves of scouts, grunts and brutes shot down by rotating blaster (`◉`) and laser (`◈`) turrets |
 
 ---
 
