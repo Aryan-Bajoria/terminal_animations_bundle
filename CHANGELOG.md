@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **README media**: an animated hero montage, a recorded studio session and a gallery GIF per bundle in `assets/demo/`, plus a rewritten first screen (one-line install, gallery, bundle table). `examples/record.rs` records the real studio headless on a fixed 60 Hz clock and `scripts/make_demos.py` rasterizes the cells (Braille, block and box-drawing glyphs drawn as exact shapes) and encodes the GIFs with ffmpeg.
+- `.gitattributes` keeps `assets/` out of tag archives, so AUR builds don't download the GIFs.
+
 ## [0.2.0] - 2026-12-21
 
 ### Added

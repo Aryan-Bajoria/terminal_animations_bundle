@@ -1,0 +1,3 @@
+# README media stays out of `git archive` and GitHub's tag tarballs, so the AUR packages,
+# which build from the v$pkgver tag archive, don't download ~20 MB of GIFs.
+/assets/** export-ignore

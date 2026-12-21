@@ -1,90 +1,109 @@
-# Terminal Animations Bundle (Rust + Ratatui Edition)
+<div align="center">
 
+# Terminal Animations Bundle
+
+**53 real-time animations for your terminal, from beating hearts and protein synthesis to sorting algorithms, wind tunnels and tower defense, rendered at 60 FPS in Rust.**
+
+<img src="assets/demo/hero.gif" alt="A montage of the animations: a bubble sort, the heart's conduction system with an ECG, a tower defense game, allele frequencies drifting in Muller plots, airflow over a wing, a Christmas tree, a fungal network and a neural net training" width="866">
+
+[![CI](https://github.com/Aryan-Bajoria/terminal_animations_bundle/actions/workflows/ci.yml/badge.svg)](https://github.com/Aryan-Bajoria/terminal_animations_bundle/actions/workflows/ci.yml)
 [![Rust](https://img.shields.io/badge/rust-stable-orange.svg)](https://www.rust-lang.org/)
 [![Ratatui](https://img.shields.io/badge/TUI-ratatui%200.29-cyan.svg)](https://ratatui.rs/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
-[![60 FPS ANSI](https://img.shields.io/badge/render-60%20FPS%20DEC--2026-brightgreen.svg)](#architecture)
 
-A compiled Rust workspace of **53** flicker-free, **60 FPS** ANSI terminal animations powered by a **Ratatui Animation Studio TUI** (`anim-studio`, `xmas-anim`, `eng-anim`, `food-anim`, `cats-anim`, `matrixes-anim`, `gameplay-anim`, `bio-anim`, `algo-anim`)—combining living character art, selective shaded blocks (`░ ▒ ▓ █`), directional ASCII/Unicode contours, `2×4` Braille traces, and native Kitty pixel graphics over a **native transparent terminal background** (`Color::Reset`).
+[Install](#install) · [Gallery](#gallery) · [The studio](#the-studio) · [All 53 animations](#animation-catalog) · [Controls](#controls)
 
-- **`anim-studio`** — Unified Ratatui studio across **all 53 animations** with adaptive bundle filter tabs
-- **[`christmas-bundle`](christmas-bundle/README.md)** (`xmas-anim` / `christmas-bundle`) — 6 festive Christmas animations
-- **[`engineering-bundle`](engineering-bundle/README.md)** (`eng-anim` / `engineering-bundle`) — 5 mechanical, electrical, aerospace, signal, and structural engineering simulations
-- **[`food-bundle`](food-bundle/README.md)** (`food-anim` / `food-bundle`) — 6 culinary and kitchen animations
-- **[`cats-bundle`](cats-bundle/README.md)** (`cats-anim` / `cats-bundle`) — 6 playful feline animations
-- **[`matrixes-bundle`](matrixes-bundle/README.md)** (`matrixes-anim` / `matrixes-bundle`) — 6 digital rain, circuit trace, wave plasma, and radar animations
-- **[`gameplay-bundle`](gameplay-bundle/README.md)** (`gameplay-anim` / `gameplay-bundle`) — 6 autonomous retro arcade & cellular simulation animations
-- **[`biology-bundle`](biology-bundle/README.md)** (`bio-anim` / `biology-bundle`) — 12 molecular, genetic, physiological and ecological biology animations
-- **[`algorithms-bundle`](algorithms-bundle/README.md)** (`algo-anim` / `algorithms-bundle`) — 6 live pathfinding, sorting, data structure, graph and neural network visualizations
+</div>
 
----
+## Install
 
-## Quick Start
-
-Build and run directly with Cargo:
+With a [Rust toolchain](https://rustup.rs):
 
 ```bash
-# Unified Ratatui Animation Studio (all 53 animations, live preview + palette swatches)
-cargo run --release --bin anim-studio
-
-# Christmas Bundle — Ratatui Studio or direct launch
-cargo run --release --bin xmas-anim
-cargo run --release --bin xmas-anim -- tree --palette frost
-
-# Engineering Bundle — Ratatui Studio or direct launch
-cargo run --release --bin eng-anim
-cargo run --release --bin eng-anim -- gears --palette brass
-
-# Food Bundle — Ratatui Studio or direct launch
-cargo run --release --bin food-anim
-cargo run --release --bin food-anim -- ramen
-
-# Cats Bundle — Ratatui Studio or direct launch
-cargo run --release --bin cats-anim
-cargo run --release --bin cats-anim -- napper
-
-# Matrixes Bundle — Ratatui Studio or direct launch
-cargo run --release --bin matrixes-anim
-cargo run --release --bin matrixes-anim -- binary
-
-# Gameplay Bundle — Ratatui Studio or direct launch
-cargo run --release --bin gameplay-anim
-cargo run --release --bin gameplay-anim -- dungeon
-
-# Biology Bundle — Ratatui Studio or direct launch
-cargo run --release --bin bio-anim
-cargo run --release --bin bio-anim -- cardiac
-
-# Algorithms Bundle — Ratatui Studio or direct launch
-cargo run --release --bin algo-anim
-cargo run --release --bin algo-anim -- sorting
+cargo install --git https://github.com/Aryan-Bajoria/terminal_animations_bundle anim-studio
 ```
 
-### Install Locally via Cargo
+Then:
 
 ```bash
-cargo install --path .
-cargo install --path christmas-bundle
-cargo install --path engineering-bundle
-cargo install --path food-bundle
-cargo install --path cats-bundle
-cargo install --path matrixes-bundle
-cargo install --path gameplay-bundle
-cargo install --path biology-bundle
-cargo install --path algorithms-bundle
-
-anim-studio     # unified 53-animation Ratatui Studio
-xmas-anim       # Christmas Ratatui Studio
-eng-anim        # Engineering Ratatui Studio
-food-anim       # Food Ratatui Studio
-cats-anim       # Cats Ratatui Studio
-matrixes-anim   # Matrixes Ratatui Studio
-gameplay-anim   # Gameplay Ratatui Studio
-bio-anim        # Biology Ratatui Studio
-algo-anim       # Algorithms Ratatui Studio
+anim-studio                          # browse all 53 animations with a live preview
+anim-studio cardiac                  # play one fullscreen
+anim-studio --shuffle --interval 20  # screensaver mode: a new animation every 20 s
 ```
 
-### Arch Linux (`makepkg` / AUR)
+Each bundle also ships as its own binary (`bio-anim`, `algo-anim`, ...); see [Bundles](#bundles) and [more ways to install](#more-ways-to-install).
+
+## Gallery
+
+<table>
+<tr>
+<td width="50%"><img src="assets/demo/biology.gif" alt="Biology bundle: transcription and translation, ATP synthase, Wright-Fisher allele drift"><br><b>Biology</b> · 12 animations · <code>bio-anim</code><br><sub>ribosomes, action potentials, ATP synthase, meiosis, genetic drift, phylogenies, peristalsis, gas exchange, the heart, predator-prey cycles, epidemics, mycelium</sub></td>
+<td width="50%"><img src="assets/demo/algorithms.gif" alt="Algorithms bundle: graph algorithms, a pathfinding race, a neural network forward and backward pass"><br><b>Algorithms</b> · 6 animations · <code>algo-anim</code><br><sub>A* vs Dijkstra vs BFS, eight sorting algorithms, AVL trees and hash tables, BFS/DFS/Kruskal/Prim, a neural net forward pass, live model training</sub></td>
+</tr>
+<tr>
+<td><img src="assets/demo/engineering.gif" alt="Engineering bundle: a CPU pipeline circuit board, a bridge truss under load, an oscilloscope"><br><b>Engineering</b> · 5 animations · <code>eng-anim</code><br><sub>meshing gear trains, a CPU pipeline on a PCB, a 3D wind tunnel, an XY oscilloscope, a bridge truss under a moving load</sub></td>
+<td><img src="assets/demo/gameplay.gif" alt="Gameplay bundle: a dungeon crawler, falling sand, tower defense"><br><b>Gameplay</b> · 6 animations · <code>gameplay-anim</code><br><sub>a self-playing dungeon crawler, a starfield dogfight, a bouncing wireframe polygon, falling sand, Game of Life, tower defense</sub></td>
+</tr>
+<tr>
+<td><img src="assets/demo/food.gif" alt="Food bundle: a wood-fired pizza oven, a pour-over coffee, a sushi conveyor"><br><b>Food</b> · 6 animations · <code>food-anim</code><br><sub>ramen, a sizzling skillet, pour-over coffee, a sushi conveyor, popcorn, a wood-fired pizza oven</sub></td>
+<td><img src="assets/demo/matrixes.gif" alt="Matrixes bundle: a radar sweep, circuit traces, a scrolling hex dump"><br><b>Matrixes</b> · 6 animations · <code>matrixes-anim</code><br><sub>binary rain, a hex dump, Braille rain, routed circuit traces, wave plasma, a radar sweep</sub></td>
+</tr>
+<tr>
+<td><img src="assets/demo/cats.gif" alt="Cats bundle: a cat watching a fishbowl, a cat napping on a keyboard, a cat chasing yarn"><br><b>Cats</b> · 6 animations · <code>cats-anim</code><br><sub>a keyboard napper, a laser-pointer chase, a tail-swishing loaf, a box ambush, fishbowl watching, a yarn ball</sub></td>
+<td><img src="assets/demo/christmas.gif" alt="Christmas bundle: an advent calendar, a holly wreath, swinging glass baubles"><br><b>Christmas</b> · 6 animations · <code>xmas-anim</code><br><sub>a lit tree, glass baubles, a bokeh curtain, icicle lights, a holly wreath, an advent calendar</sub></td>
+</tr>
+</table>
+
+## The studio
+
+<img src="assets/demo/studio.gif" alt="The studio: browsing the animation list with a live preview, changing palettes, switching bundle tabs, searching for sort and opening it fullscreen" width="100%">
+
+`anim-studio` (and each bundle binary, run without arguments) opens a picker with a live 60 FPS preview: arrow keys to browse, `←`/`→` to try each animation's three palettes, `Tab` to filter by bundle, `/` to search, `Enter` for fullscreen. See [Controls](#controls) for every key.
+
+**What's under the hood**
+
+- **The science and algorithms are real.** Pathfinding, sorting, graph and tree operations run step by step; the training animation does actual gradient descent; drift, epidemics and predator-prey cycles are Wright-Fisher, SIR and Lotka-Volterra models.
+- **Flicker-free at 60 FPS.** Each frame is one synchronized write (DEC mode 2026), and every animation is tested to stay under 8 ms a frame.
+- **Your terminal, your background.** Animations draw foreground glyphs over your theme's own background, adapt to any window size, and degrade cleanly to 256 colors, 16 colors and `NO_COLOR`.
+- **Small native binaries.** One Rust binary per bundle, with nothing else to install; in Kitty and Ghostty the wind tunnel also renders real pixels.
+
+## Bundles
+
+| Bundle | Binary | Animations |
+| :--- | :--- | :--- |
+| All of them | `anim-studio` | 53, with a bundle tab for each set below |
+| [Biology](biology-bundle/README.md) | `bio-anim` | `ribosome` `axon` `atp` `meiosis` `drift` `cladogram` `peristalsis` `capillary` `cardiac` `lotka` `epidemic` `mycelium` |
+| [Algorithms](algorithms-bundle/README.md) | `algo-anim` | `pathfind` `sorting` `structures` `graphs` `neuralnet` `training` |
+| [Engineering](engineering-bundle/README.md) | `eng-anim` | `gears` `circuit` `airflow` `scope` `truss` |
+| [Gameplay](gameplay-bundle/README.md) | `gameplay-anim` | `dungeon` `warp` `polygon` `sand` `life` `defense` |
+| [Food](food-bundle/README.md) | `food-anim` | `ramen` `skillet` `pourover` `sushi` `popcorn` `pizza` |
+| [Matrixes](matrixes-bundle/README.md) | `matrixes-anim` | `binary` `hexdump` `dotrain` `traces` `plasma` `radar` |
+| [Cats](cats-bundle/README.md) | `cats-anim` | `napper` `laser` `loaf` `ambush` `fishbowl` `yarn` |
+| [Christmas](christmas-bundle/README.md) | `xmas-anim` | `tree` `bauble` `bokeh` `icicles` `wreath` `advent` |
+
+## More ways to install
+
+### Just one bundle
+
+```bash
+cargo install --git https://github.com/Aryan-Bajoria/terminal_animations_bundle biology-bundle   # bio-anim
+cargo install --git https://github.com/Aryan-Bajoria/terminal_animations_bundle algorithms-bundle # algo-anim
+```
+
+Swap in any crate from the [Bundles](#bundles) table (`christmas-bundle`, `engineering-bundle`, `food-bundle`, `cats-bundle`, `matrixes-bundle`, `gameplay-bundle`).
+
+### From a clone
+
+```bash
+git clone https://github.com/Aryan-Bajoria/terminal_animations_bundle
+cd terminal_animations_bundle
+cargo run --release                          # the studio, without installing
+cargo run --release --bin bio-anim -- drift  # one animation from one bundle
+cargo install --path .                       # install anim-studio
+cargo install --path algorithms-bundle       # install one bundle
+```
+
+### Arch Linux
 
 The studio and each bundle include a Cargo `PKGBUILD` (source: the GitHub `v$pkgver` tag archive, with a `check()` that runs the crate's tests; run `updpkgsums` once the tag is published):
 
@@ -110,6 +129,16 @@ Each `PKGBUILD` sits beside its `.SRCINFO`, and each pair is one AUR package (`a
 4. Copy `PKGBUILD` and `.SRCINFO` into a clone of `ssh://aur@aur.archlinux.org/<pkgname>.git`, then commit and push.
 
 `python3 scripts/verify_bundles.py` checks that every `.SRCINFO` agrees with its `PKGBUILD`'s name, version and release.
+
+### Regenerating the README media
+
+The GIFs above are recorded from the real studio, not a screen capture: [`examples/record.rs`](examples/record.rs) drives it headless at a fixed 60 Hz clock and [`scripts/make_demos.py`](scripts/make_demos.py) draws the cells the way a terminal does and encodes them with ffmpeg (needs Pillow, numpy, fontTools and ffmpeg):
+
+```bash
+python3 scripts/make_demos.py            # all of them, into assets/demo/
+python3 scripts/make_demos.py hero       # just one
+python3 scripts/make_demos.py --sheet    # a still of every animation, for picking scenes
+```
 
 ---
 
@@ -210,7 +239,7 @@ Each `PKGBUILD` sits beside its `.SRCINFO`, and each pair is one AUR package (`a
 
 ---
 
-## CLI & Ratatui Animation Studio Controls
+## Controls
 
 All nine binaries (`anim-studio`, `xmas-anim`, `eng-anim`, `food-anim`, `cats-anim`, `matrixes-anim`, `gameplay-anim`, `bio-anim`, `algo-anim`) share a unified `clap` CLI:
 
@@ -228,7 +257,7 @@ NO_COLOR=1 eng-anim scope --fps 60          # pure monochrome glyph/intensity mo
 | :--- | :--- |
 | `↑` / `↓`, `j` / `k`, `1`–`9` | Select animation (live 60 FPS split-pane preview) |
 | `←` / `→`, `p` | Cycle palette with live OKLab color swatch preview |
-| `Tab` | Switch bundle tab (`All`, `Christmas`, `Engineering`, `Food`, `Cats`, `Matrixes`, `Gameplay` in `anim-studio`) |
+| `Tab` | Switch bundle tab (`All`, then one per bundle in `anim-studio`) |
 | `/` | Filter animations by slug, title, or modality |
 | `Enter` / `f` | Toggle borderless Fullscreen mode |
 | `Space` | Pause / resume animation |
