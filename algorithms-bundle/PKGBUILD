@@ -1,4 +1,4 @@
-# Maintainer: Algorithms Bundle Contributors
+# Maintainer: Aryan Bajoria
 pkgname=algorithms-bundle
 pkgver=0.2.0
 pkgrel=1
@@ -6,7 +6,7 @@ pkgdesc="60 FPS ANSI & Ratatui algorithms terminal animations over a transparent
 arch=('x86_64' 'aarch64')
 url="https://github.com/Aryan-Bajoria/terminal_animations_bundle"
 license=('MIT')
-depends=('gcc-libs')
+depends=('gcc-libs' 'glibc')
 makedepends=('cargo')
 # The whole workspace is published as one GitHub tag archive (tag v$pkgver).
 source=("terminal_animations_bundle-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
@@ -29,10 +29,12 @@ build() {
 }
 
 check() {
+    # The resize_after* frame-budget tests time 8 ms frames on the build machine,
+    # so they are left to CI instead of failing on slow or busy builders.
     cd "$srcdir/$_srcdir"
     export RUSTUP_TOOLCHAIN=stable
     export CARGO_TARGET_DIR=target
-    cargo test --frozen --release -p algorithms-bundle
+    cargo test --frozen --release -p algorithms-bundle -- --skip resize_after
 }
 
 package() {

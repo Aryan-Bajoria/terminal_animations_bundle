@@ -262,6 +262,19 @@ def main(argv: list[str] | None = None) -> int:
         name = data.get("package", {}).get("name", "workspace")
         print(f"[PASS] Cargo.toml: {manifest.relative_to(ROOT)} ({name})")
 
+    def srcinfo_matches(pkgbuild: Path, text: str) -> bool:
+        """The AUR reads metadata from .SRCINFO, so it must agree with the PKGBUILD it sits beside."""
+        srcinfo = pkgbuild.with_name(".SRCINFO")
+        if not srcinfo.is_file():
+            return False
+        fields = dict(
+            line.strip().split(" = ", 1) for line in srcinfo.read_text().splitlines() if " = " in line
+        )
+        wanted = {k: re.search(rf"^{k}=(\S+)$", text, re.M) for k in ("pkgname", "pkgver", "pkgrel")}
+        return all(m and fields.get(k) == m.group(1) for k, m in wanted.items() if k != "pkgname") and bool(
+            wanted["pkgname"] and fields.get("pkgbase") == wanted["pkgname"].group(1)
+        )
+
     pkgbuilds = [ROOT / "PKGBUILD"] + [b["dir"] / "PKGBUILD" for b in bundles]
     for pkgbuild in pkgbuilds:
         res = subprocess.run(["bash", "-n", str(pkgbuild)], capture_output=True, text=True)
@@ -275,6 +288,7 @@ def main(argv: list[str] | None = None) -> int:
             for what, ok in (
                 ("check()", "check()" in text),
                 ("tag-archive source", "/archive/refs/tags/" in text),
+                (".SRCINFO matching pkgver/pkgrel", srcinfo_matches(pkgbuild, text)),
             )
             if not ok
         ]
@@ -282,7 +296,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[FAIL] PKGBUILD {pkgbuild.relative_to(ROOT)}: missing {', '.join(missing)}")
             failures += 1
         else:
-            print(f"[PASS] PKGBUILD syntax + check() + tag source: {pkgbuild.relative_to(ROOT)}")
+            print(f"[PASS] PKGBUILD syntax + check() + tag source + .SRCINFO: {pkgbuild.relative_to(ROOT)}")
 
     print("\n== 2. CLI & PTY Hygiene Audits (Ratatui + DEC-2026) ==")
     bundle_slugs: dict[str, list[str]] = {}

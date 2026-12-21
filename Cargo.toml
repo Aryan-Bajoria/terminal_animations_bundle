@@ -40,7 +40,7 @@ name = "anim-studio"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Unified 60 FPS ANSI & Ratatui Studio launcher for Christmas and Engineering terminal animations."
+description = "Unified 60 FPS ANSI & Ratatui studio for every terminal animation bundle in the workspace."
 
 [[bin]]
 name = "anim-studio"

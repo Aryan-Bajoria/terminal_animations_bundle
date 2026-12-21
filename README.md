@@ -100,6 +100,17 @@ makepkg -p biology-bundle/PKGBUILD -si
 makepkg -p algorithms-bundle/PKGBUILD -si
 ```
 
+#### Publishing a release to the AUR
+
+Each `PKGBUILD` sits beside its `.SRCINFO`, and each pair is one AUR package (`anim-studio`, `christmas-bundle`, ... `algorithms-bundle`). `check()` skips the wall-clock `resize_after*` frame-budget tests, which CI covers, so slow build machines don't fail the package.
+
+1. Set `version` in the root `Cargo.toml` and `pkgver` (with `pkgrel=1`) in all nine `PKGBUILD`s to the same version, and date its `CHANGELOG.md` entry.
+2. Tag and push: `git tag v<version> && git push origin v<version>`.
+3. On Arch, in each package directory: `updpkgsums` (replaces `SKIP` with the tag archive's sha256), then `makepkg --printsrcinfo > .SRCINFO`, then `makepkg -sci` to build and test from the real archive.
+4. Copy `PKGBUILD` and `.SRCINFO` into a clone of `ssh://aur@aur.archlinux.org/<pkgname>.git`, then commit and push.
+
+`python3 scripts/verify_bundles.py` checks that every `.SRCINFO` agrees with its `PKGBUILD`'s name, version and release.
+
 ---
 
 ## Animation Catalog

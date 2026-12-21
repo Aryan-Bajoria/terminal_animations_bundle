@@ -1,4 +1,4 @@
-# Maintainer: Terminal Animations Bundle Contributors
+# Maintainer: Aryan Bajoria
 pkgname=anim-studio
 pkgver=0.2.0
 pkgrel=1
@@ -6,7 +6,7 @@ pkgdesc="Unified 60 FPS ANSI & Ratatui studio for every terminal animation bundl
 arch=('x86_64' 'aarch64')
 url="https://github.com/Aryan-Bajoria/terminal_animations_bundle"
 license=('MIT')
-depends=('gcc-libs')
+depends=('gcc-libs' 'glibc')
 makedepends=('cargo')
 # The whole workspace is published as one GitHub tag archive (tag v$pkgver).
 source=("terminal_animations_bundle-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
@@ -29,10 +29,12 @@ build() {
 }
 
 check() {
+    # The resize_after* frame-budget tests time 8 ms frames on the build machine,
+    # so they are left to CI instead of failing on slow or busy builders.
     cd "$srcdir/$_srcdir"
     export RUSTUP_TOOLCHAIN=stable
     export CARGO_TARGET_DIR=target
-    cargo test --frozen --release -p anim-studio
+    cargo test --frozen --release -p anim-studio -- --skip resize_after
 }
 
 package() {
