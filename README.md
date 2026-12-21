@@ -118,7 +118,7 @@ makepkg -p gameplay-bundle/PKGBUILD -si
 | `pourover` | Coffee Pour-Over | Carafe steadily filling with dripping dark brew from a cone filter |
 | `sushi` | Conveyor Belt Sushi | Horizontal ticker of nigiri, maki rolls, and tamago gliding across a track |
 | `popcorn` | Popcorn Popper | Kernels popping upward in parabolic arcs into fluffy bursts |
-| `pizza` | Pizza Oven Flicker | Brick oven on a log-store base with a smoking chimney and a pizza turning on its peel, beside a woodpile, a shelf of jars, a chalkboard menu, a prep table and café string lights |
+| `pizza` | Pizza Oven Flicker | Brick oven on a log-store base with a smoking chimney and a pizza turning on its peel, beside a woodpile, a shelf of jars, a prep table and café string lights |
 
 ### Cats Bundle (`cats-bundle` / `cats-anim`)
 

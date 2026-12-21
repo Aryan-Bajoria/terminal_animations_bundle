@@ -138,8 +138,6 @@ struct Layout {
     shelf: Option<(i32, i32, i32)>,
     /// Prep table left column and width; its top is `ground_y - 3`.
     table: Option<(i32, i32)>,
-    /// Chalkboard menu left column, width and top row.
-    menu: Option<(i32, i32, i32)>,
     /// Hanging chili strings: column, peg row, length.
     ristras: Vec<(i32, i32, i32)>,
 }
@@ -215,14 +213,6 @@ fn build_layout(cols_u: usize, rows_u: usize) -> Layout {
     let avail = cols - 1 - right_start;
     let table = (avail >= 14 && rows >= 16).then(|| (right_start, avail.min(26)));
 
-    // Chalkboard on the wall above the table, clear of the lights and the bottle on the table.
-    let menu_h = MENU_LINES.len() as i32 + 4;
-    let menu_top = lights_bottom + 1;
-    let menu = table.and_then(|(x0, w)| {
-        let mw = w.min(22);
-        (menu_top + menu_h <= ground_y - 8 && mw >= 16).then_some((x0 + (w - mw) / 2, mw, menu_top))
-    });
-
     // Chili strings on the left wall, above the shelf (or the woodpile).
     let mut ristras = Vec::new();
     let peg_y = lights_bottom + 1;
@@ -262,17 +252,9 @@ fn build_layout(cols_u: usize, rows_u: usize) -> Layout {
         stump,
         shelf,
         table,
-        menu,
         ristras,
     }
 }
-
-const MENU_LINES: [(&str, &str); 4] = [
-    ("MARGHERITA", "9"),
-    ("MARINARA", "8"),
-    ("DIAVOLA", "11"),
-    ("4 FORMAGGI", "12"),
-];
 
 const TOPPING_ANGLES: [f64; 6] = [
     0.0,
@@ -776,53 +758,6 @@ impl PizzaAnim {
         }
     }
 
-    /// Wood-framed chalkboard menu; today's special gets a twinkling chalk star.
-    fn draw_menu(&self, surf: &mut Surface, x0: i32, w: i32, y0: i32, tn: f64) {
-        let frame = lut_at(&self.wood_lut, 0.55);
-        let h = MENU_LINES.len() as i32 + 4;
-        let (x1, y1) = (x0 + w - 1, y0 + h - 1);
-        for x in x0 + 1..x1 {
-            surf.set_glyph(x, y0, '━', Some(frame), ATTR_NORMAL);
-            surf.set_glyph(x, y1, '━', Some(frame), ATTR_NORMAL);
-        }
-        for y in y0 + 1..y1 {
-            surf.set_glyph(x0, y, '┃', Some(frame), ATTR_NORMAL);
-            surf.set_glyph(x1, y, '┃', Some(frame), ATTR_NORMAL);
-        }
-        surf.set_glyph(x0, y0, '┏', Some(frame), ATTR_NORMAL);
-        surf.set_glyph(x1, y0, '┓', Some(frame), ATTR_NORMAL);
-        surf.set_glyph(x0, y1, '┗', Some(frame), ATTR_NORMAL);
-        surf.set_glyph(x1, y1, '┛', Some(frame), ATTR_NORMAL);
-
-        let chalk: Rgb = (226, 226, 214);
-        let title = "PIZZE";
-        let tx = x0 + (w - title.len() as i32) / 2;
-        surf.draw_text(tx, y0 + 1, title, Some(chalk), None, ATTR_BOLD);
-        let special = (tn / 6.0) as usize % MENU_LINES.len();
-        for (i, (name, price)) in MENU_LINES.iter().enumerate() {
-            let y = y0 + 3 + i as i32;
-            let fg = if i == special {
-                chalk
-            } else {
-                scale_rgb(chalk, 0.75)
-            };
-            surf.draw_text(x0 + 2, y, name, Some(fg), None, ATTR_NORMAL);
-            let px = x1 - 1 - price.len() as i32;
-            for x in x0 + 3 + name.len() as i32..px - 1 {
-                surf.set_glyph(x, y, '·', Some(scale_rgb(chalk, 0.5)), ATTR_DIM);
-            }
-            surf.draw_text(px, y, price, Some(fg), None, ATTR_NORMAL);
-            if i == special {
-                let glow = 0.5 + 0.5 * (tn * 4.0).sin();
-                let star = lerp_rgb(self.bulb, (255, 255, 255), glow * 0.5);
-                let attrs = if glow > 0.5 { ATTR_BOLD } else { ATTR_NORMAL };
-                surf.set_glyph(x0 + 1, y, '✶', Some(star), attrs);
-            }
-        }
-        // Chalk smudges.
-        surf.set_glyph(x1 - 2, y0 + 1, '~', Some(scale_rgb(chalk, 0.45)), ATTR_DIM);
-    }
-
     /// A string of dried chilis hanging from a peg, swaying slightly.
     fn draw_ristra(&self, surf: &mut Surface, x: i32, y0: i32, len: i32, tn: f64) {
         let twine = scale_rgb(self.peel, 0.9);
@@ -963,9 +898,6 @@ impl Animation for PizzaAnim {
         self.draw_dome(surf, l, t, tn);
         if let Some(ch) = &l.chimney {
             self.draw_chimney(surf, l, ch, tn);
-        }
-        if let Some((x0, w, y0)) = l.menu {
-            self.draw_menu(surf, x0, w, y0, tn);
         }
         for &(x, y0, len) in &l.ristras {
             self.draw_ristra(surf, x, y0, len, tn);
