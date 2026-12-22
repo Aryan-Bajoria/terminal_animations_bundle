@@ -295,6 +295,8 @@ struct DefenseAnim {
     road_half: i32,
     path: Vec<(i32, i32)>,
     road_mask: Vec<bool>,
+    /// Wall cells, derived once per layout: every lookup would otherwise scan 9 road cells.
+    wall_mask: Vec<bool>,
     fort: Option<Fort>,
     portal: Option<(i32, i32)>,
     static_layer: Vec<AnimCell>,
@@ -339,6 +341,7 @@ impl DefenseAnim {
             road_half: 0,
             path: Vec::with_capacity(256),
             road_mask: Vec::new(),
+            wall_mask: Vec::new(),
             fort: None,
             portal: None,
             static_layer: Vec::new(),
@@ -369,6 +372,7 @@ impl DefenseAnim {
         self.rows = rows;
         self.road_mask.clear();
         self.road_mask.resize(cols * rows, false);
+        self.wall_mask.clear();
         self.path.clear();
         self.turrets.clear();
         self.creeps.clear();
@@ -393,6 +397,7 @@ impl DefenseAnim {
         self.rng =
             SeededRng::from_seed(0x70FE_DEFE_45E1_88A1 ^ ((cols as u64) << 16) ^ (rows as u64));
         self.build_layout();
+        self.build_wall_mask();
         self.place_turrets();
         self.build_static_layer();
     }
@@ -528,7 +533,22 @@ impl DefenseAnim {
         self.path = path;
     }
 
+    /// Run after `build_layout`, which settles the road, fortress and portal.
+    fn build_wall_mask(&mut self) {
+        let (cols, rows) = (self.cols as i32, self.rows as i32);
+        let mask = (0..rows)
+            .flat_map(|y| (0..cols).map(move |x| (x, y)))
+            .map(|(x, y)| self.touches_road(x, y))
+            .collect();
+        self.wall_mask = mask;
+    }
+
     fn is_wall(&self, x: i32, y: i32) -> bool {
+        self.in_bounds(x, y) && self.wall_mask[y as usize * self.cols + x as usize]
+    }
+
+    /// Whether the layout puts a wall here: beside the road, outside the fortress and portal.
+    fn touches_road(&self, x: i32, y: i32) -> bool {
         if !self.in_bounds(x, y) || y < 1 || self.is_road(x, y) || self.in_fort(x, y) {
             return false;
         }

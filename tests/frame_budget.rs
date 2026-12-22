@@ -2,13 +2,13 @@
 //!
 //! Each animation runs at 80x24 up to t = 600 s, then the terminal is resized
 //! to 200x60 and the next 10 frames are timed. In release builds every frame
-//! must finish under 8 ms; debug builds only exercise the code path.
-//! Kept in its own test binary so it is not timed concurrently with the
-//! multithreaded size sweep.
+//! must use under 8 ms of CPU time; debug builds only exercise the code path.
+//! CPU time rather than wall-clock, so a busy CI runner pausing the test
+//! thread does not count as a slow frame.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use anim_core::{AirflowOpts, Surface};
+use anim_core::{AirflowOpts, CpuTimer, Surface};
 
 const DT: f64 = 1.0 / 60.0;
 const BUDGET: Duration = Duration::from_millis(8);
@@ -38,7 +38,7 @@ fn resize_after_long_run_stays_within_frame_budget() {
         surf.resize(200, 60);
         let mut worst = Duration::ZERO;
         for _ in 0..10 {
-            let start = Instant::now();
+            let start = CpuTimer::start();
             anim.render(&mut surf, t, DT);
             worst = worst.max(start.elapsed());
             t += DT;

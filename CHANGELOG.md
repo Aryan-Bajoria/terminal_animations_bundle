@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **README media**: an animated hero montage, a recorded studio session and a gallery GIF per bundle in `assets/demo/`, plus a rewritten first screen (one-line install, gallery, bundle table). `examples/record.rs` records the real studio headless on a fixed 60 Hz clock and `scripts/make_demos.py` rasterizes the cells (Braille, block and box-drawing glyphs drawn as exact shapes) and encodes the GIFs with ffmpeg.
 - `.gitattributes` keeps `assets/` out of tag archives, so AUR builds don't download the GIFs.
 
+### Fixed
+- **Flaky frame-budget tests**: the `resize_after*` tests now measure the test thread's CPU time (`anim_core::CpuTimer`) instead of wall-clock time, so a busy CI runner pausing the thread no longer counts as a slow frame. The 8 ms limit on every frame is unchanged.
+- `defense` computes its wall cells once per layout instead of on every lookup, which makes the first frame after a resize about twice as fast. Its output is unchanged.
+
 ## [0.2.0] - 2026-12-21
 
 ### Added

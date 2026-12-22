@@ -187,7 +187,7 @@ mod tests {
             }
             let mut big = Surface::new(200, 60);
             for frame in 0..10 {
-                let st = std::time::Instant::now();
+                let st = anim_core::CpuTimer::start();
                 anim.render(&mut big, t, dt);
                 let ms = st.elapsed().as_secs_f64() * 1000.0;
                 t += dt;

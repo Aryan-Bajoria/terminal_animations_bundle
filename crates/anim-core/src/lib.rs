@@ -3,6 +3,7 @@ pub mod color;
 pub mod math;
 pub mod surface;
 pub mod terminal;
+pub mod timing;
 pub mod tui;
 
 pub use animation::{
@@ -16,4 +17,5 @@ pub use math::{
 pub use surface::{
     AnimCell, BoxStyle, Surface, SurfaceWidget, ATTR_BOLD, ATTR_DIM, ATTR_NORMAL, EMPTY_CELL,
 };
+pub use timing::CpuTimer;
 pub use tui::run_cli;

@@ -162,7 +162,7 @@ mod tests {
             }
             surf.resize(200, 60);
             for i in 0..10 {
-                let start = std::time::Instant::now();
+                let start = anim_core::CpuTimer::start();
                 anim.render(&mut surf, 600.0 + i as f64 / 60.0, 1.0 / 60.0);
                 let ms = start.elapsed().as_secs_f64() * 1000.0;
                 if cfg!(not(debug_assertions)) {

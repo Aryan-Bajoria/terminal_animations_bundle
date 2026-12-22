@@ -97,7 +97,6 @@ mod tests {
     use super::*;
     use anim_core::{AirflowOpts, Animation, Surface};
     use std::fmt::Write;
-    use std::time::Instant;
 
     const TIMES: [f64; 3] = [0.0, 3600.0, 1e7];
 
@@ -200,7 +199,7 @@ mod tests {
             // The first frame after a resize may rebuild layout caches.
             a.render(&mut s, t, 1.0 / 60.0);
             for k in 1..=10 {
-                let start = Instant::now();
+                let start = anim_core::CpuTimer::start();
                 a.render(&mut s, t + k as f64 / 60.0, 1.0 / 60.0);
                 let ms = start.elapsed().as_secs_f64() * 1e3;
                 if !cfg!(debug_assertions) {

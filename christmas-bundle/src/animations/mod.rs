@@ -23,7 +23,6 @@ mod tests {
     use super::*;
     use anim_core::{AirflowOpts, Surface};
     use std::collections::BTreeSet;
-    use std::time::Instant;
 
     #[test]
     fn all_christmas_animations_render_cleanly() {
@@ -133,7 +132,7 @@ mod tests {
             surf.resize(200, 60);
             for i in 0..10 {
                 let t = 600.0 + (i as f64 + 1.0) / 60.0;
-                let start = Instant::now();
+                let start = anim_core::CpuTimer::start();
                 anim.render(&mut surf, t, 1.0 / 60.0);
                 let elapsed = start.elapsed();
                 if !cfg!(debug_assertions) {
