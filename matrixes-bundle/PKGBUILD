@@ -10,9 +10,8 @@ depends=('gcc-libs' 'glibc')
 makedepends=('cargo')
 # The whole workspace is published as one GitHub tag archive (tag v$pkgver).
 source=("terminal_animations_bundle-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-# The v$pkgver tag is not published yet, so no checksum can be computed offline.
-# Run `updpkgsums` after pushing the tag to replace SKIP with the real sha256.
-sha256sums=('SKIP')
+# sha256 of that archive; run `updpkgsums` after every pkgver bump.
+sha256sums=('4a27821058d8844e50d7c586d2812affe637b88912c21ab8541c89cfc0007341')
 _srcdir=terminal_animations_bundle-$pkgver
 
 prepare() {

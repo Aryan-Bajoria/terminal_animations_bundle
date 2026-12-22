@@ -10,6 +10,6 @@ pkgbase = engineering-bundle
 	depends = gcc-libs
 	depends = glibc
 	source = terminal_animations_bundle-0.2.0.tar.gz::https://github.com/Aryan-Bajoria/terminal_animations_bundle/archive/refs/tags/v0.2.0.tar.gz
-	sha256sums = SKIP
+	sha256sums = 4a27821058d8844e50d7c586d2812affe637b88912c21ab8541c89cfc0007341
 
 pkgname = engineering-bundle

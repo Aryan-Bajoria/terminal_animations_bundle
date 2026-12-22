@@ -105,7 +105,7 @@ cargo install --path algorithms-bundle       # install one bundle
 
 ### Arch Linux
 
-The studio and each bundle include a Cargo `PKGBUILD` (source: the GitHub `v$pkgver` tag archive, with a `check()` that runs the crate's tests; run `updpkgsums` once the tag is published):
+The studio and each bundle include a Cargo `PKGBUILD` (source: the GitHub `v$pkgver` tag archive, with a `check()` that runs the crate's tests):
 
 ```bash
 makepkg -p PKGBUILD -si                     # anim-studio
@@ -125,7 +125,7 @@ Each `PKGBUILD` sits beside its `.SRCINFO`, and each pair is one AUR package (`a
 
 1. Set `version` in the root `Cargo.toml` and `pkgver` (with `pkgrel=1`) in all nine `PKGBUILD`s to the same version, and date its `CHANGELOG.md` entry.
 2. Tag and push: `git tag v<version> && git push origin v<version>`.
-3. On Arch, in each package directory: `updpkgsums` (replaces `SKIP` with the tag archive's sha256), then `makepkg --printsrcinfo > .SRCINFO`, then `makepkg -sci` to build and test from the real archive.
+3. On Arch, in each package directory: `updpkgsums` (updates the tag archive's sha256), then `makepkg --printsrcinfo > .SRCINFO`, then `makepkg -sci` to build and test from the real archive.
 4. Copy `PKGBUILD` and `.SRCINFO` into a clone of `ssh://aur@aur.archlinux.org/<pkgname>.git`, then commit and push.
 
 `python3 scripts/verify_bundles.py` checks that every `.SRCINFO` agrees with its `PKGBUILD`'s name, version and release.
